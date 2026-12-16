@@ -112,8 +112,8 @@ python3 gfn_steam_input_fix.py         # Steam Input fix
 
 1. Detects the gfn-electron Flatpak and its data folder
 2. Reads your owned games from gfn-electron's cache
-3. Lets you filter by store (Steam, Epic, Battle.net, Ubisoft, Xbox, EA, GOG...)
-4. Lets you pick individual games
+3. Lets you filter by store (Steam, Epic, Battle.net, Ubisoft, Xbox, EA, GOG...); all stores start ticked
+4. Lets you tick individual games (none start ticked). Tap a box or press A / Space on a highlighted game; highlighting alone doesn't tick it. OK with nothing ticked shows the list again, Cancel quits
 5. Shows the shortcut changes and asks before applying them (answer no and nothing is written)
 6. Checks that Steam is closed, backs up and writes `shortcuts.vdf`
 7. Adds artwork, prints the undo command, then offers to start Steam — your games are ready 🎮

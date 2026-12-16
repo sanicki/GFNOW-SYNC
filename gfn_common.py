@@ -708,19 +708,22 @@ def gui_checklist_stores(stores_with_counts):
     """
     Show a checklist of stores.
     stores_with_counts: dict { store_name: count }
-    Returns the list of selected stores.
+    Returns the list of selected stores, [] if OK was pressed with nothing
+    ticked, or None if cancelled. Every store starts ticked: this step only
+    filters the game list, nothing is written from it.
     """
     store_names = list(stores_with_counts.keys())
 
     if HAS_KDIALOG:
         args = ["kdialog", "--title", "Store selection", "--checklist",
-                "Select the stores to sync:"]
+                "Stores to show in the next step (all ticked).\n"
+                "Untick any you don't want, then OK. Nothing is added yet."]
         for i, store in enumerate(store_names):
             count = stores_with_counts[store]
-            args.extend([str(i), f"{store}  ({count} games)", "off"])
+            args.extend([str(i), f"{store}  ({count} games)", "on"])
         result = subprocess.run(args, capture_output=True, text=True)
         if result.returncode != 0:
-            return []  # Cancelled
+            return None  # Cancelled
         selected_indices = result.stdout.strip().replace('"', '').split()
         return [store_names[int(idx)] for idx in selected_indices if idx.isdigit()]
     else:
@@ -731,12 +734,12 @@ def gui_checklist_stores(stores_with_counts):
         for i, store in enumerate(store_names):
             count = stores_with_counts[store]
             print(f"  [{i+1}] {store}  ({count} games)")
-        print(f"\n  Commands: all | none | space-separated numbers")
-        reply = input("  Your selection: ").strip().lower()
-        if reply == "all":
+        print(f"\n  Commands: all (default) | none (quit) | space-separated numbers")
+        reply = input("  Your selection [all]: ").strip().lower()
+        if reply in ("", "all"):
             return store_names
-        elif reply == "" or reply == "none":
-            return []
+        elif reply == "none":
+            return None
         else:
             indices = []
             for token in reply.split():
@@ -752,7 +755,8 @@ def gui_checklist_games(games_by_store, already_synced=None):
     Show a checklist of games grouped by store.
     games_by_store: dict { store_name: [ (cms_id, title), ... ] }
     already_synced: set of cms_ids already present in Steam (optional)
-    Returns the list of selected cms_ids.
+    Returns the list of selected cms_ids, [] if OK was pressed with nothing
+    ticked, or None if cancelled.
     """
     if already_synced is None:
         already_synced = set()
@@ -768,7 +772,8 @@ def gui_checklist_games(games_by_store, already_synced=None):
     new_count = len(flat_items) - synced_count
 
     if HAS_KDIALOG:
-        header = "Select the games to sync:"
+        header = ("Tick the games to add to Steam (tap the box, or press A / Space\n"
+                  "on a highlighted game), then OK. Highlighting alone doesn't tick it.")
         if synced_count > 0:
             header += (f"\n\n({synced_count} game(s) already synced, "
                        f"{new_count} new)\n"
@@ -783,7 +788,7 @@ def gui_checklist_games(games_by_store, already_synced=None):
             args.extend([cms_id, label, "off"])
         result = subprocess.run(args, capture_output=True, text=True)
         if result.returncode != 0:
-            return []  # Cancelled
+            return None  # Cancelled
         selected = result.stdout.strip().replace('"', '').split()
         return selected
     else:
@@ -809,12 +814,14 @@ def gui_checklist_games(games_by_store, already_synced=None):
             if not is_synced:
                 new_ids.append(cms_id)
             i += 1
-        print(f"\n  Commands: all | none | new (new games only) | space-separated numbers")
+        print(f"\n  Commands: all | new (new games only) | none (quit) | space-separated numbers")
         reply = input(f"  Your selection: ").strip().lower()
         if reply == "all":
             return [item[0] for item in flat_items]
+        elif reply == "new":
+            return new_ids
         elif reply == "" or reply == "none":
-            return []
+            return None
         else:
             selected = []
             for token in reply.split():

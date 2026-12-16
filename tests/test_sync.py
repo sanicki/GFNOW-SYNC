@@ -450,3 +450,32 @@ def test_backup_names_and_order(tmp_path):
                    ("shortcuts.vdf.gfnsync-sync-20261201-100000.bak", "sync")]
     made = C.backup_file(str(f), kind="cleanup")
     assert ".gfnsync-cleanup-" in made
+
+
+
+def test_empty_pick_reshows_and_cancel_quits(fake_env, quiet_gui, monkeypatch):
+    before = fake_env.read_bytes()
+    monkeypatch.setattr(S, "is_steam_running", lambda: False)
+    monkeypatch.setattr(S, "gui_yesno", YES_APPLY)
+    hints = []
+    monkeypatch.setattr(S, "gui_info", lambda title, msg: hints.append(title))
+    store_answers = iter([[], ["Steam"]])          # OK with nothing ticked, then Steam
+    monkeypatch.setattr(S, "gui_checklist_stores", lambda counts: next(store_answers))
+    monkeypatch.setattr(S, "gui_checklist_games", lambda by_store, synced: None)  # Cancel
+    assert S.main([]) == 0
+    assert hints == ["Nothing ticked"]
+    assert fake_env.read_bytes() == before
+
+
+def test_store_checklist_starts_ticked(monkeypatch):
+    calls = []
+
+    class R:
+        returncode = 0
+        stdout = '"0" "1"'
+    monkeypatch.setattr(C, "HAS_KDIALOG", True)
+    monkeypatch.setattr(C.subprocess, "run", lambda args, **kw: calls.append(args) or R())
+    assert C.gui_checklist_stores({"Steam": 2, "Epic": 1}) == ["Steam", "Epic"]
+    assert calls[0][-1] == "on" and calls[0][-4] == "on"
+    R.returncode = 1
+    assert C.gui_checklist_stores({"Steam": 2}) is None

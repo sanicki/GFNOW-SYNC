@@ -239,6 +239,23 @@ def patch_icons(vdf, created, grid_dir, appid_map):
     return patched
 
 
+NOTHING_TICKED_HINT = ("Nothing is ticked, so no {what} was chosen.\n\n"
+                       "Highlighting an entry doesn't tick it: tap its box, or press\n"
+                       "A / Space on it, then OK. Press Cancel to quit.")
+
+
+def _pick_until_chosen(show, what):
+    """Re-show a checklist while OK comes back with nothing ticked.
+    Returns the selection, or None once the user cancels."""
+    while True:
+        picked = show()
+        if picked is None:
+            return None
+        if picked:
+            return picked
+        gui_info("Nothing ticked", NOTHING_TICKED_HINT.format(what=what))
+
+
 def resolve_profile(args):
     """Find the Steam profile, printing why when it cannot. Returns (user_dir, steam3_id)."""
     user_dir, steam3_id, notes = find_active_steam_user(args.steam_user)
@@ -383,14 +400,16 @@ def main(argv=None):
         selected_cms_ids = sorted(all_games, key=lambda c: all_games[c]["title"].lower())
     else:
         by_store = group_games_by_store(all_games)
-        selected_stores = gui_checklist_stores({s: len(g) for s, g in by_store.items()})
-        if not selected_stores:
-            gui_info("Cancelled", "No store selected. Operation cancelled.")
+        selected_stores = _pick_until_chosen(
+            lambda: gui_checklist_stores({s: len(g) for s, g in by_store.items()}), "store")
+        if selected_stores is None:
+            print("[!] Cancelled; nothing was written.")
             return 0
         filtered = {s: g for s, g in by_store.items() if s in selected_stores}
-        selected_cms_ids = gui_checklist_games(filtered, already_synced)
-        if not selected_cms_ids:
-            gui_info("Cancelled", "No game selected. Operation cancelled.")
+        selected_cms_ids = _pick_until_chosen(
+            lambda: gui_checklist_games(filtered, already_synced), "game")
+        if selected_cms_ids is None:
+            print("[!] Cancelled; nothing was written.")
             return 0
     print(f"[✓] {len(selected_cms_ids)} game(s) selected for sync.\n")
 
