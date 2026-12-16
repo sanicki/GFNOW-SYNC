@@ -551,6 +551,19 @@ def gfn_game_cms_id(shortcut):
     return direct_start_cms_id(str(sc_get(shortcut, "LaunchOptions", "")))
 
 
+def merge_launch_options(existing, desired):
+    """
+    Keep a user/platform wrapper prefix that ends in %command% (for example
+    "pocknix-game-launch %command%", "gamemoderun %command%") and replace only
+    what follows it. Without such a prefix, the desired options are used as is.
+    """
+    existing = existing or ""
+    idx = existing.find("%command%")
+    if idx == -1:
+        return desired
+    return f"{existing[:idx + len('%command%')]} {desired}"
+
+
 def build_launch_options(app_id, cms_id):
     if not gfn_config.is_valid_cms_id(cms_id):
         raise ValueError(f"invalid cmsId: {cms_id!r}")

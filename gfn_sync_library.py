@@ -35,6 +35,7 @@ from gfn_common import (
     generate_shortcut_appid,
     backup_file,
     build_launch_options,
+    merge_launch_options,
     gfn_game_cms_id,
     sc_get,
     sc_set,
@@ -117,6 +118,8 @@ def plan_sync(vdf, selected_ids, games, app_id):
             idx = existing[cms_id]
             shortcut = shortcuts[idx]
             details = []
+            fields["LaunchOptions"] = merge_launch_options(
+                str(sc_get(shortcut, "LaunchOptions", "") or ""), fields["LaunchOptions"])
             for name, value in fields.items():
                 old = sc_get(shortcut, name)
                 if old != value:

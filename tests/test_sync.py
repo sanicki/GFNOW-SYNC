@@ -305,3 +305,51 @@ def test_real_sync_then_cleanup(fake_env, quiet_gui, monkeypatch):
     user_dir = str(fake_env.parent.parent)
     assert gfn_cleanup.process_user_dir(user_dir) == 3
     assert fake_env.read_bytes() == original
+
+
+# ── Pocknix wrapper and shortcuts diff ──────────
+def test_resync_keeps_command_wrapper(userdata):
+    games = C.extract_games(userdata)
+    first, _, _, _ = S.plan_sync({"shortcuts": {}}, ["102348311"], games, APP_ID)
+    # What the Pocknix Control sweep does to every non-Steam shortcut:
+    sc = first["shortcuts"]["0"]
+    sc["LaunchOptions"] = "pocknix-game-launch %command% " + sc["LaunchOptions"]
+    second, changes, _, _ = S.plan_sync(first, ["102348311"], games, APP_ID)
+    assert changes[0][0] == "KEEP"
+    assert second["shortcuts"]["0"]["LaunchOptions"] == \
+        f"pocknix-game-launch %command% run {APP_ID} --direct-start 102348311"
+    assert gfn_cleanup.find_gfn_shortcuts(second["shortcuts"])[0][3] == "102348311"
+
+
+def test_wrapper_kept_when_launch_args_change(userdata):
+    games = C.extract_games(userdata)
+    old = {"appid": -7, "AppName": "Diablo® IV", "Exe": '"/usr/bin/flatpak"',
+           "LaunchOptions": "gamemoderun %command% run com.github.hmlendea.gfn-electron --direct-start 102348311",
+           "tags": {"0": "GeForce NOW"}}
+    vdf, changes, _, _ = S.plan_sync({"shortcuts": {"0": old}}, ["102348311"], games, APP_ID)
+    assert changes[0][0] == "UPDATE"
+    assert vdf["shortcuts"]["0"]["LaunchOptions"] == \
+        f"gamemoderun %command% run {APP_ID} --direct-start 102348311"
+
+
+def test_merge_launch_options():
+    d = f"run {APP_ID} --direct-start 1"
+    assert C.merge_launch_options("", d) == d
+    assert C.merge_launch_options("-fullscreen", d) == d
+    assert C.merge_launch_options("a %command% b", d) == f"a %command% {d}"
+
+
+def test_shortcuts_diff_tool(tmp_path):
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import shortcuts_diff as D
+    launcher = copy.deepcopy(POCKNIX_LAUNCHER)
+    game = {"appid": -99, "AppName": "G", "LaunchOptions": f"run {APP_ID} --direct-start 5",
+            "tags": {"0": "GeForce NOW"}}
+    a, b = tmp_path / "a.vdf", tmp_path / "b.vdf"
+    a.write_bytes(C.write_binary_vdf({"shortcuts": {"0": launcher}}))
+    launcher2 = dict(launcher, LastPlayTime=123)
+    b.write_bytes(C.write_binary_vdf({"shortcuts": {"0": launcher2, "1": game}}))
+    out = D.diff(D.load(str(a)), D.load(str(b)))
+    assert out == ["+ added:   G [GeForce NOW]", "~ changed: GeForce NOW",
+                   "    lastplaytime: None -> 123"]
+    assert D.main([str(a), str(a)]) == 0

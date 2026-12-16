@@ -176,7 +176,8 @@ gfn-sync/
 │   ├── __init__.py
 │   └── vdict.py
 ├── tools/
-│   └── gfn_recon.py         # Read-only gfn-electron storage recon (diagnostics)
+│   ├── gfn_recon.py         # Read-only gfn-electron storage recon (diagnostics)
+│   └── shortcuts_diff.py    # Field-level diff of two shortcuts.vdf files
 ├── tests/                   # pytest suite and fixtures (dev-only, not installed)
 ├── LICENSE                  # MIT License
 └── README.md
@@ -194,9 +195,9 @@ gfn-sync/
 | *Fewer games than in GFN* | Only the games in gfn-electron's cache are found; scroll the whole Library in gfn-electron, then re-sync |
 | *"Steam not found"* | The terminal lists the Steam folders and profiles it checked. Pass your profile with `--steam-user <number>` (the folder name under `userdata/`) |
 | *"Steam is still running"* | Exit Steam completely (in Game Mode: switch to Desktop Mode and quit Steam), then retry |
-| *Shortcuts don't appear in Steam* | Restart Steam. Compare `shortcuts.vdf` with the `shortcuts.vdf.gfnsync-*.bak` backup next to it |
+| *Shortcuts don't appear in Steam* | Restart Steam. Compare with the backup: `python3 tools/shortcuts_diff.py shortcuts.vdf.gfnsync-<time>.bak shortcuts.vdf` |
 | *A game opens the GFN home page instead of the game* | The cmsId may have changed; re-sync to refresh the launch options |
-| *Custom launch wrappers* | Some distributions wrap Flatpak launchers (e.g. `pocknix-game-launch %command%`). GFN Sync shortcuts call `flatpak run` directly; if a game will not start from Game Mode, report it |
+| *Launch wrappers (`... %command%`)* | Plugins such as Pocknix Control prefix shortcuts with `pocknix-game-launch %command%`; you can add `gamemoderun %command%` yourself. Re-syncing keeps any prefix ending in `%command%` and only updates what follows it |
 | *Missing game artwork* | Artwork comes from the cache or NVIDIA's CDN. You can add images manually in `~/.steam/steam/userdata/<id>/config/grid/` |
 | *Controller not working in GFN* | Run `gfn_steam_input_fix.py`, then configure the controller mapping in Steam's controller settings for the game |
 | *"Permission denied"* | Run `chmod +x ~/gfn-sync/*.py ~/gfn-sync/gfn-sync.sh` |
