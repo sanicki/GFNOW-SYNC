@@ -218,3 +218,21 @@ def test_report(fake_home):
         assert secret not in rep, secret
     assert "Cookies  bytes=" in rep and "(not opened)" in rep
     assert "1 GFN-related" in rep and "'direct-start': 1" in rep
+
+
+def test_excerpt_redacts_telemetry_ids():
+    # Shape of the IndexedDB telemetry value that leaked ids in the first real report.
+    blob = (b'\x0a\xac\x06o"\x08clientId"\x1193289439828086895"\x08serverId"\x09NP-PHX-02'
+            b'"\x09sessionId"$6271c758-406a-4e32-8278-873f722e1b2b"\x05cmsId"\x00'
+            b'"\x09requestId"$e8b9962b-3c61-40f5-8aa6-a8b023584ff9')
+    out = "\n".join(R.strings_excerpt(blob))
+    for leaked in ("93289439828086895", "NP-PHX-02", "6271c758", "e8b9962b"):
+        assert leaked not in out
+    assert "cmsId" in out
+
+
+def test_cachestorage_bodies_are_read_as_decoded():
+    body, note = R.decode_body(b'{"variants":[]}', 'br"', already_decoded=True)
+    assert body == b'{"variants":[]}' and note.startswith("stored decoded")
+    body, note = R.decode_body(gzip.compress(b"x"), "gzip", already_decoded=True)
+    assert body == b"x"

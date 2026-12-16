@@ -387,7 +387,7 @@ def parse_simple_cache(data):
 
 
 _RE_HDR = re.compile(rb"(?i)(content-type|content-encoding)(?::\s*|[\x00-\x1f]{1,3})"
-                     rb"([\x20-\x7e]{2,80})")
+                     rb"([A-Za-z0-9 ;=/,.+_*-]{2,80})")
 
 
 def header_values(meta):
@@ -397,8 +397,17 @@ def header_values(meta):
     return out
 
 
-def decode_body(body, encoding):
+def decode_body(body, encoding, already_decoded=False):
     enc = (encoding or "").lower()
+    if already_decoded:
+        # CacheStorage stores decoded bodies even when the saved headers say br/gzip
+        # (verified on a real gfn-electron cache).
+        if body[:2] == b"\x1f\x8b":
+            try:
+                return gzip.decompress(body), "gzip (magic)"
+            except Exception:
+                return body, "identity (gzip magic, bad stream)"
+        return body, f"stored decoded (header: {enc or 'none'})"
     try:
         if "gzip" in enc or body[:2] == b"\x1f\x8b":
             return gzip.decompress(body), "gzip"
@@ -845,7 +854,8 @@ def scan_store(store_name, store_dir, collector, ls_keys, idb_samples):
                 body = sc["body"]
                 dec_note = "no-body"
                 if body is not None:
-                    body, dec_note = decode_body(body, hv.get("content-encoding"))
+                    body, dec_note = decode_body(body, hv.get("content-encoding"),
+                                                 already_decoded=store_name in ("CacheStorage", "SW ScriptCache"))
                 notes[f"encoding {dec_note}"] = notes.get(f"encoding {dec_note}", 0) + 1
                 extra = (f" url={sanitize_url(sc['key'])} type={hv.get('content-type', '?')}"
                          f" enc={dec_note}")
@@ -938,6 +948,12 @@ def other_files_scan(userdata, collector):
     return lines or ["  (no marker hits outside the known stores)"]
 
 
+_RE_EXCERPT_ID = re.compile(
+    r"(?i)((?:user|session|subsession|client|request|device|server|account|install)_?id"
+    r"|email|token|jwt|huid|serverid)([^A-Za-z0-9]{1,4})[^\s\"'·{}]+")
+_RE_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
 def strings_excerpt(blob, width=1200):
     """Printable-strings view around the first marker (UTF-8 and UTF-16LE)."""
     out = []
@@ -950,6 +966,8 @@ def strings_excerpt(blob, width=1200):
         seg = txt[max(0, idx - width // 2): idx + width // 2]
         seg = "".join(ch if ch.isprintable() else "·" for ch in seg)
         seg = re.sub("·{3,}", "···", seg)
+        seg = _RE_EXCERPT_ID.sub(lambda m: m.group(1) + "<redacted>", seg)
+        seg = _RE_UUID.sub("<uuid>", seg)
         out.append(f"    [{enc_name}] {seg}")
     return out
 
