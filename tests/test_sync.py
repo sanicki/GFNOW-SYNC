@@ -450,3 +450,89 @@ def test_backup_names_and_order(tmp_path):
                    ("shortcuts.vdf.gfnsync-sync-20261201-100000.bak", "sync")]
     made = C.backup_file(str(f), kind="cleanup")
     assert ".gfnsync-cleanup-" in made
+
+
+# ── Steam collection through sync / cleanup / undo ──────────
+OWN_KEY = "user-collections.gfnsync-R2VGb3JjZSBOT1c"
+
+
+def _cloud(fake_env, data=None):
+    cs = fake_env.parent / "cloudstorage"
+    cs.mkdir()
+    path = cs / "cloud-storage-namespace-1.json"
+    path.write_text(json.dumps(data if data is not None else [
+        ["user-collections.hidden", {"key": "user-collections.hidden", "timestamp": 1, "version": "7",
+                                     "value": json.dumps({"id": "hidden", "name": "Hidden",
+                                                          "added": [620], "removed": []})}]]))
+    (cs / "cloud-storage-namespaces.json").write_text('[[1,"7"]]')
+    return path
+
+
+def _members(path):
+    for key, e in json.loads(path.read_text()):
+        if key == OWN_KEY:
+            return None if e.get("is_deleted") else sorted(json.loads(e["value"])["added"])
+    return "absent"
+
+
+def _gfn_appids(fake_env):
+    return sorted((C.sc_get(s, "appid") & 0xFFFFFFFF)
+                  for s in C.parse_binary_vdf(fake_env.read_bytes())["shortcuts"].values()
+                  if C.gfn_game_cms_id(s))
+
+
+def test_dry_run_shows_collection_and_writes_nothing(fake_env, capsys):
+    path = _cloud(fake_env)
+    before = path.read_text()
+    assert S.main(["--dry-run"]) == 0
+    assert 'Steam collection "GeForce NOW": created, +3 -0 game(s), 3 in total' in capsys.readouterr().out
+    assert path.read_text() == before
+
+
+def test_sync_cleanup_and_undo_keep_the_collection_in_step(fake_env, quiet_gui, monkeypatch):
+    path = _cloud(fake_env)
+    monkeypatch.setattr(S, "is_steam_running", lambda: False)
+    monkeypatch.setattr(S, "gui_yesno", YES_APPLY)
+    assert S.main(["--all"]) == 0
+    ids = _gfn_appids(fake_env)
+    assert len(ids) == 3 and _members(path) == ids
+    assert json.loads(path.read_text())[0][1]["version"] == "7"      # other entries untouched
+
+    # an existing sync with no collection yet: only the collection is written
+    assert S.main(["--all"]) == 0
+    assert _members(path) == ids
+
+    # cleanup of one game removes it from the collection too
+    monkeypatch.setattr(gfn_cleanup, "is_steam_running", lambda: False)
+    monkeypatch.setattr(gfn_cleanup, "gui_yesno", lambda *a: True)
+    first = gfn_cleanup.find_gfn_shortcuts(C.parse_binary_vdf(fake_env.read_bytes())["shortcuts"])[0]
+    monkeypatch.setattr(gfn_cleanup, "gui_checklist_cleanup", lambda items: [first[0]])
+    assert gfn_cleanup.process_user_dir(str(fake_env.parent.parent)) == 1
+    assert _members(path) == [i for i in ids if i != first[2] & 0xFFFFFFFF]
+
+    # undoing the cleanup brings the game back into the collection
+    monkeypatch.setattr(S, "gui_yesno", answers(**{"Undo?": True}))
+    assert S.main(["--undo"]) == 0
+    assert _members(path) == ids
+
+    # undoing the sync empties our collection, so it is marked deleted
+    sync_backup = [p for p, k, _s in C.list_backups(str(fake_env)) if k == "sync"][0]
+    assert S.main(["--undo", sync_backup]) == 0
+    assert _gfn_appids(fake_env) == [] and _members(path) is None
+
+
+def test_no_collection_flag(fake_env, quiet_gui, monkeypatch):
+    path = _cloud(fake_env)
+    before = path.read_text()
+    monkeypatch.setattr(S, "is_steam_running", lambda: False)
+    monkeypatch.setattr(S, "gui_yesno", YES_APPLY)
+    assert S.main(["--all", "--no-collection"]) == 0
+    assert path.read_text() == before
+
+
+def test_sync_still_works_without_cloudstorage(fake_env, quiet_gui, monkeypatch, capsys):
+    monkeypatch.setattr(S, "is_steam_running", lambda: False)
+    monkeypatch.setattr(S, "gui_yesno", YES_APPLY)
+    assert S.main(["--all"]) == 0
+    assert len(_gfn_appids(fake_env)) == 3
+    assert "Steam collection not written" in capsys.readouterr().out

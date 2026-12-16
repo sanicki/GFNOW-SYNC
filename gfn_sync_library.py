@@ -26,6 +26,7 @@ import os
 import sys
 
 import gfn_config
+from gfn_collections import update_collection
 from gfn_common import (
     extract_games,
     find_active_steam_user,
@@ -254,6 +255,15 @@ def resolve_profile(args):
     return user_dir, steam3_id
 
 
+def gfn_appid_diff(current, restored):
+    """Unsigned appids of GFN shortcuts that restoring `restored` brings back / drops."""
+    def ids(vdf):
+        return {(sc_get(s, "appid", 0) or 0) & 0xFFFFFFFF
+                for s in vdf["shortcuts"].values() if gfn_game_cms_id(s)}
+    cur, res = ids(current), ids(restored)
+    return res - cur, cur - res
+
+
 def run_undo(args):
     """Restore shortcuts.vdf from a GFN Sync backup and drop artwork it no longer needs."""
     print("╔══════════════════════════════════════════════════╗")
@@ -292,6 +302,9 @@ def run_undo(args):
     dropped = [s for s in current["shortcuts"].values()
                if gfn_game_cms_id(s) and (sc_get(s, "appid", 0) or 0) & 0xFFFFFFFF not in restored_ids]
     print(f"\n[*] Artwork of {len(dropped)} GFN shortcut(s) that the undo removes will be deleted.")
+    col_add, col_remove = gfn_appid_diff(current, restored)
+    _c, col_msg = update_collection(user_dir, add=col_add, remove=col_remove, dry_run=True)
+    print(f"[*] {col_msg}")
     if args.dry_run:
         print(f"\n[DRY RUN] {shortcuts_file} was not modified.")
         return 0
@@ -311,6 +324,8 @@ def run_undo(args):
     grid_dir = get_grid_dir(user_dir)
     art = sum(delete_artworks(grid_dir, sc_get(s, "appid", 0) or 0) for s in dropped)
     print(f"[✓] Restored shortcuts.vdf; removed {art} artwork file(s).")
+    _c, col_msg = update_collection(user_dir, add=col_add, remove=col_remove, backup_kind="undo")
+    print(f"[*] {col_msg}")
     print(f"    To revert this undo: python3 gfn_sync_library.py --undo {safety}")
     gui_info("Undo complete", f"Restored shortcuts.vdf from {os.path.basename(backup)}.")
     return 0
@@ -328,6 +343,9 @@ def main(argv=None):
                         help="restore shortcuts.vdf from the latest sync/cleanup backup "
                              "(or the given backup file) and remove artwork the undo drops; "
                              "with --dry-run, only show what would change")
+    parser.add_argument("--no-collection", action="store_true",
+                        help=f'do not add synced games to the Steam collection '
+                             f'"{gfn_config.COLLECTION_NAME}"')
     args = parser.parse_args(argv)
     if args.undo:
         return run_undo(args)
@@ -400,17 +418,23 @@ def main(argv=None):
     untouched = sum(1 for idx in vdf["shortcuts"] if idx not in touched)
     print("[*] Shortcut changes:")
     print(format_changes(changes, all_games, untouched))
+    col_change = None
+    if not args.no_collection:
+        col_change, col_msg = update_collection(user_dir, add=appid_map.values(), dry_run=True)
+        print(f"[*] {col_msg}")
     print()
     if args.dry_run:
         print(f"[DRY RUN] {shortcuts_file} was not modified.")
         return 0
     pending = sum(1 for c in changes if c[0] != "KEEP")
-    if pending == 0:
+    if pending == 0 and col_change is None:
         gui_info("Nothing to change", "All selected games are already synced.")
         print("[✓] Nothing to change; shortcuts.vdf was not modified.")
         return 0
+    col_line = (f"Add {len(col_change['added'])} game(s) to the Steam collection "
+                f"\"{col_change['name']}\".\n" if col_change else "")
     if not gui_yesno("Apply these changes?",
-                     f"Write {pending} shortcut change(s) to Steam?\n"
+                     f"Write {pending} shortcut change(s) to Steam?\n{col_line}"
                      "(The full list is in the terminal.)\n\n"
                      "A backup is made first; undo later with:\n"
                      "python3 gfn_sync_library.py --undo"):
@@ -425,11 +449,15 @@ def main(argv=None):
     if is_steam_running():  # re-check right before writing
         gui_error("Steam is running", "Steam started again. Nothing was written.")
         return 1
-    backup = write_shortcuts_file(shortcuts_file, new_vdf)
-    if backup:
-        print(f"[*] Backup: {backup}")
-    print(f"[✓] Wrote {shortcuts_file}")
-    print("    Undo with: python3 gfn_sync_library.py --undo")
+    if pending:
+        backup = write_shortcuts_file(shortcuts_file, new_vdf)
+        if backup:
+            print(f"[*] Backup: {backup}")
+        print(f"[✓] Wrote {shortcuts_file}")
+        print("    Undo with: python3 gfn_sync_library.py --undo")
+    if col_change is not None:
+        _c, col_msg = update_collection(user_dir, add=appid_map.values())
+        print(f"[✓] {col_msg}")
 
     # ── Step 7: artwork ──
     print("\n[*] Fetching native GFN artwork...")
@@ -445,7 +473,8 @@ def main(argv=None):
     summary = (f"Sync complete!\n\n"
                f"• {len(created)} games synced\n"
                f"• {added} new shortcuts added\n"
-               f"• Steam category: \"{gfn_config.SHORTCUT_TAG}\"")
+               + ("" if args.no_collection else
+                  f"• Steam collection: \"{gfn_config.COLLECTION_NAME}\""))
     gui_info("Sync complete", summary)
     print(f"\n{summary}\n")
     if gui_yesno("Start Steam?", "Start Steam now?"):

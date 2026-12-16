@@ -23,7 +23,7 @@ if [[ "$(uname)" != "Linux" ]]; then
 fi
 
 # ── Check: required files present ──
-REQUIRED_FILES=("gfn_config.py" "gfn_common.py" "gfn_sync_library.py" "gfn_cleanup.py" "gfn_steam_input_fix.py" "gfn-sync.sh" "gfn-sync.desktop")
+REQUIRED_FILES=("gfn_config.py" "gfn_common.py" "gfn_collections.py" "gfn_sync_library.py" "gfn_cleanup.py" "gfn_steam_input_fix.py" "gfn-sync.sh" "gfn-sync.desktop")
 for f in "${REQUIRED_FILES[@]}"; do
     if [[ ! -f "$SCRIPT_DIR/$f" ]]; then
         echo "❌ Missing file: $f"
@@ -59,6 +59,7 @@ if [[ "$SCRIPT_DIR" != "$INSTALL_DIR" ]]; then
     # Copy Python scripts
     cp "$SCRIPT_DIR/gfn_config.py" "$INSTALL_DIR/"
     cp "$SCRIPT_DIR/gfn_common.py" "$INSTALL_DIR/"
+    cp "$SCRIPT_DIR/gfn_collections.py" "$INSTALL_DIR/"
     cp "$SCRIPT_DIR/gfn_sync_library.py" "$INSTALL_DIR/"
     cp "$SCRIPT_DIR/gfn_cleanup.py" "$INSTALL_DIR/"
     cp "$SCRIPT_DIR/gfn_steam_input_fix.py" "$INSTALL_DIR/"

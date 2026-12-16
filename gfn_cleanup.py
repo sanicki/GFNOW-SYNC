@@ -16,6 +16,7 @@ Requires gfn_common.py and gfn_config.py in the same directory.
 import os
 import sys
 
+from gfn_collections import update_collection
 from gfn_common import (
     get_steam_user_dirs,
     get_grid_dir,
@@ -110,9 +111,12 @@ def process_user_dir(user_dir):
         art_deleted += art_count
         print(f"  [-] Removed: {sc_get(sc, 'AppName', '?')} (+ {art_count} artwork file(s))")
 
+    removed_ids = [sc_get(shortcuts[idx], "appid", 0) or 0 for idx in to_remove]
     vdf["shortcuts"] = remove_shortcuts(shortcuts, to_remove)
     with open(shortcuts_file, "wb") as f:
         f.write(write_binary_vdf(vdf))
+    _c, col_msg = update_collection(user_dir, remove=removed_ids, backup_kind="cleanup")
+    print(f"  [*] {col_msg}")
 
     print(f"\n  [✓] Removed {len(to_remove)} shortcut(s) and {art_deleted} artwork file(s).")
     return len(to_remove)

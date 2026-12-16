@@ -522,9 +522,15 @@ def list_backups(filepath):
             continue
         m = _BACKUP_RE.search(name)
         if m:
-            found.append((int(m.group(3) or 0), m.group(2), m.group(1), os.path.join(folder, name)))
-    found.sort(key=lambda x: (x[1], x[0]), reverse=True)  # newest stamp, then suffix
-    return [(path, kind, stamp) for _n, stamp, kind, path in found]
+            path = os.path.join(folder, name)
+            try:
+                made = os.stat(path).st_mtime_ns
+            except OSError:
+                made = 0
+            found.append((m.group(2), made, int(m.group(3) or 0), m.group(1), path))
+    # newest stamp; within the same second, the file written last
+    found.sort(key=lambda x: x[:3], reverse=True)
+    return [(path, kind, stamp) for stamp, _made, _n, kind, path in found]
 
 
 def delete_artworks(grid_dir, appid):

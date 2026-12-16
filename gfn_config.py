@@ -37,6 +37,8 @@ NON_FLATPAK_CONFIG_DIR = "~/.config"
 
 FLATPAK_BIN = "/usr/bin/flatpak"
 SHORTCUT_TAG = "GeForce NOW"
+# Steam collection GFN Sync keeps its shortcuts in (see gfn_collections.py).
+COLLECTION_NAME = "GeForce NOW"
 
 # Paths inside userData.
 CACHESTORAGE_SUBDIR = os.path.join("Service Worker", "CacheStorage")

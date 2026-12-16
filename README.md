@@ -33,7 +33,8 @@ GFN games appear as non-Steam shortcuts in your Steam library and launch straigh
 - 🚀 **Direct launch** — `flatpak run <app-id> --direct-start <cmsId>` opens the game's stream directly
 - 🧪 **Dry run** — `--dry-run` shows exactly which shortcuts would be added or changed, and writes nothing
 - 🖼️ **Native artworks** — covers, heroes & logos from gfn-electron's cache, with NVIDIA's CDN as fallback (no API key)
-- 🏷️ **Tagged** — every shortcut carries a "GeForce NOW" tag in `shortcuts.vdf`, which GFN Sync uses to find its own shortcuts. Current Steam clients do **not** show that tag as a collection or filter: the games appear under **Non-Steam**. A real "GeForce NOW" collection is planned (see Roadmap)
+- 📁 **Steam collection** — synced games go into a **"GeForce NOW"** collection in your Steam library (in TabMaster, filter by *Collection*). Turn it off with `--no-collection`
+- 🏷️ **Tagged** — every shortcut also carries a "GeForce NOW" tag in `shortcuts.vdf`. That tag is only GFN Sync's marker for finding its own shortcuts: current Steam clients don't show it as a category or filter
 - 🔁 **Idempotent** — re-running updates existing shortcuts; no duplicates
 - 🧹 **Cleanup tool** — selectively remove GFN game shortcuts and their artwork
 - 🎮 **Steam Input fix** — controller passthrough for special peripherals (Yoke, HOTAS...)
@@ -104,6 +105,7 @@ python3 gfn_sync_library.py --all      # Sync every owned game, no wizard
 python3 gfn_sync_library.py --undo --dry-run  # Preview what an undo would change
 python3 gfn_sync_library.py --undo     # Undo the last sync or cleanup
 python3 gfn_sync_library.py --steam-user 12345678  # Use this Steam profile (userdata folder number)
+python3 gfn_sync_library.py --no-collection         # Sync without touching Steam collections
 python3 gfn_cleanup.py                 # Cleanup
 python3 gfn_steam_input_fix.py         # Steam Input fix
 ```
@@ -126,6 +128,7 @@ Every write first saves a copy next to the file: `shortcuts.vdf.gfnsync-<sync|cl
 - Changes made in Steam after that sync (a shortcut you added or renamed, a Pocknix launch wrapper) are reverted too, since the whole file is restored. The diff shows them before you confirm.
 - The undo saves its own `…gfnsync-undo-….bak` first; `--undo <that file>` reverts the undo. A plain `--undo` never picks an undo backup, so running it twice doesn't flip back and forth.
 - `--undo <file>` restores a specific backup. To remove only some GFN games and keep the rest, use `gfn_cleanup.py` instead.
+- The "GeForce NOW" collection follows along: games the undo removes leave it, games it brings back rejoin it. Only that collection is changed; the rest of Steam's collection file is left as it is (it is backed up too, as `cloud-storage-namespace-1.json.gfnsync-…bak` in `config/cloudstorage/`).
 
 ---
 
@@ -171,6 +174,20 @@ through the bundled `vdf/` module. Existing GFN Sync shortcuts are found by thei
 so re-syncing updates them in place; other shortcuts, including a plain gfn-electron launcher, are never modified.
 Steam spells some keys differently on different systems (`AppName` / `appname`), so keys are matched case-insensitively.
 
+### Steam Collection
+
+Steam keeps collections in `userdata/<id>/config/cloudstorage/cloud-storage-namespace-1.json`, a list of
+`["user-collections.<id>", {key, timestamp, value, version, ...}]` entries whose `value` is
+`{"id", "name", "added": [appids], "removed": []}`. Steam also keeps a device-only copy of non-Steam members in
+`localconfig.vdf`. GFN Sync writes it the same way [Steam ROM Manager](https://github.com/SteamGridDB/steam-rom-manager)
+does: it updates one entry, `user-collections.gfnsync-R2VGb3JjZSBOT1c` (base64 of "GeForce NOW"), in place with
+`version` and `timestamp` set to the current time, lists shortcuts by their unsigned 32-bit appid, leaves every other
+entry alone, and lets Steam update `localconfig.vdf` itself. If you already have a collection named "GeForce NOW",
+that one is used instead. Cleanup and undo remove games from it, and GFN Sync's own collection is marked deleted once
+it is empty. Steam must be closed while this is written, like `shortcuts.vdf`.
+
+The `tags` field is still written, but only as GFN Sync's marker: Steam no longer turns it into a collection.
+
 ---
 
 ## 🗂️ Project Structure
@@ -179,6 +196,7 @@ Steam spells some keys differently on different systems (`AppName` / `appname`),
 gfn-sync/
 ├── gfn_config.py            # Backend config: Flatpak IDs, data folder names, paths
 ├── gfn_common.py            # Shared backend: extraction, cache parser, VDF, GUI, Steam checks
+├── gfn_collections.py       # The "GeForce NOW" Steam collection
 ├── gfn_sync_library.py      # Main sync wizard (--dry-run, --all)
 ├── gfn_cleanup.py           # Shortcut removal tool
 ├── gfn_steam_input_fix.py   # Controller passthrough fix
@@ -211,6 +229,7 @@ gfn-sync/
 | *"Steam not found"* | The terminal lists the Steam folders and profiles it checked. Pass your profile with `--steam-user <number>` (the folder name under `userdata/`) |
 | *"Steam is still running"* | Exit Steam completely (in Game Mode: switch to Desktop Mode and quit Steam), then retry |
 | *Shortcuts don't appear in Steam* | Restart Steam. Compare with the backup: `python3 tools/shortcuts_diff.py shortcuts.vdf.gfnsync-sync-<date>-<time>.bak shortcuts.vdf` |
+| *No "GeForce NOW" collection in Steam* | Was Steam closed during the sync? Did it say `Steam collection not written`? If Steam has never created its collections file, start Steam once and sync again. In TabMaster, use a **Collection** filter; its *Tags* filter matches Steam store tags, which non-Steam shortcuts never have |
 | *Synced the wrong games* | `python3 gfn_sync_library.py --undo` (see *Undoing a sync*), or `gfn_cleanup.py` to remove a few |
 | *A game opens the GFN home page instead of the game* | The cmsId may have changed; re-sync to refresh the launch options |
 | *Launch wrappers (`... %command%`)* | Plugins such as Pocknix Control prefix shortcuts with `pocknix-game-launch %command%`; you can add `gamemoderun %command%` yourself. Re-syncing keeps any prefix ending in `%command%` and only updates what follows it |
@@ -226,6 +245,7 @@ gfn-sync/
 The sync script is **idempotent** — run it as many times as you want:
 - Existing games are **updated** (matched by tag + cmsId, no duplicates)
 - New games are **added**
+- Synced games are added to the "GeForce NOW" collection if they aren't in it yet (games you took out of it by hand are put back when you re-sync them)
 - Games you no longer own stay as shortcuts (use `gfn_cleanup.py` to remove them)
 
 Run `--dry-run` first to see exactly what will change.
@@ -239,7 +259,8 @@ Run `--dry-run` first to see exactly what will change.
 | **v1.0** | ✅ Done (upstream) | Full sync, direct launch, interactive wizard, installer |
 | **v1.1** | ✅ Done (upstream) | Native artworks (zero API key), double-click installer |
 | **v2.0** (this fork) | 🚧 Device testing | gfn-electron as the only backend, `--direct-start` launch, dry run, undo, English UI |
-| **v2.1** (this fork) | 🔍 Recon | A real "GeForce NOW" Steam collection (usable in TabMaster with a Collection filter); official Steam artwork for games sold on Steam |
+| **v2.1** (this fork) | 🚧 Device testing | "GeForce NOW" Steam collection (usable in TabMaster with a Collection filter) |
+| **v2.2** (this fork) | 📝 Planned | Official Steam artwork for games sold on Steam |
 
 ---
 
@@ -320,7 +341,8 @@ de gfn-electron (seulement les jeux que tu possèdes). Les tests automatiques pa
 **Installation :** `git clone https://github.com/sanicki/GFNOW-SYNC.git`, puis `git checkout claude/blissful-fermat-h063o2` et `bash install.sh`.
 Ouvre gfn-electron, parcours ta Bibliothèque, ferme-le, ferme Steam, puis lance « GFN Sync » depuis le menu KDE.
 `python3 gfn_sync_library.py --dry-run` affiche les changements sans rien écrire ; sans `--dry-run`, le script les affiche et demande confirmation avant d'écrire.
-`python3 gfn_sync_library.py --undo` remet `shortcuts.vdf` comme avant la dernière synchronisation ou le dernier nettoyage. L'interface de l'application est en anglais.
+`python3 gfn_sync_library.py --undo` remet `shortcuts.vdf` comme avant la dernière synchronisation ou le dernier nettoyage.
+Les jeux synchronisés sont rangés dans une collection Steam « GeForce NOW » (`--no-collection` pour ne pas y toucher). L'interface de l'application est en anglais.
 
 ---
 
