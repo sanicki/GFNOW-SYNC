@@ -1,181 +1,144 @@
 #!/usr/bin/env python3
 """
-gfn_sync_library.py — Sync the GeForce NOW library to Steam.
+gfn_sync_library.py — Sync the GeForce NOW library to Steam (gfn-electron backend).
 
 Features:
-- Automatic GFN backend detection (official NVIDIA / community)
-- Game extraction from the GFN cache (CacheStorage + LevelDB)
+- Detects the gfn-electron Flatpak (app ID chosen at runtime, see gfn_config.py)
+- Reads the owned games from gfn-electron's Service Worker CacheStorage
 - Two-step wizard: pick stores, then pick games
-- Writes shortcuts to shortcuts.vdf with the "GeForce NOW" tag
-- Direct game launch via --url-route (official client)
-- Automatic artwork from the GFN cache and the NVIDIA CDN
-- Automatic Steam restart
+- Writes non-Steam shortcuts tagged "GeForce NOW" that launch with
+  `flatpak run <app-id> --direct-start <cmsId>`
+- Idempotent: existing GFN shortcuts are matched by tag + cmsId and updated
+- Native artwork from the local cache, with the NVIDIA CDN as fallback
+- Timestamped backup of shortcuts.vdf; refuses to write while Steam is running
 
-Requires gfn_common.py in the same directory.
+Usage:
+  python3 gfn_sync_library.py             # interactive
+  python3 gfn_sync_library.py --dry-run   # print the shortcut diff, write nothing
+  python3 gfn_sync_library.py --all       # sync every owned game, no wizard
+
+Requires gfn_common.py and gfn_config.py in the same directory.
 """
 
+import argparse
+import copy
 import os
-import re
-import subprocess
 import sys
-import time
 
+import gfn_config
 from gfn_common import (
-    detect_gfn_backend,
     extract_games,
     get_active_steam_user_dir,
-    get_steam_user_dirs,
     get_grid_dir,
     parse_binary_vdf,
     write_binary_vdf,
     generate_shortcut_appid,
     backup_file,
+    build_launch_options,
+    gfn_game_cms_id,
+    sc_get,
+    sc_set,
+    has_gfn_tag,
     gui_info,
     gui_error,
     gui_yesno,
-    gui_input,
     gui_checklist_stores,
     gui_checklist_games,
     is_steam_running,
-    restart_steam,
+    request_steam_shutdown,
+    start_steam,
     fetch_native_artworks,
-    HAS_KDIALOG,
 )
+
+EXE = f'"{gfn_config.FLATPAK_BIN}"'
+START_DIR = f'"{os.path.dirname(gfn_config.FLATPAK_BIN)}"'
 
 
 def group_games_by_store(games):
     """Group games by store. Returns { store: [(cms_id, title), ...] }."""
     by_store = {}
     for cms_id, info in games.items():
-        store = info["store"]
-        if store not in by_store:
-            by_store[store] = []
-        by_store[store].append((cms_id, info["title"]))
+        by_store.setdefault(info["store"], []).append((cms_id, info["title"]))
     return by_store
 
 
-def _build_launch_options(cms_id, info, flatpak_id):
+def desired_fields(cms_id, info, app_id):
+    """The fields GFN Sync owns on a game shortcut."""
+    return {
+        "AppName": info["title"],
+        "Exe": EXE,
+        "StartDir": START_DIR,
+        "LaunchOptions": build_launch_options(app_id, cms_id),
+        "FlatpakAppID": app_id,
+    }
+
+
+def _ensure_tag(shortcut):
+    """Add the GeForce NOW tag, keeping any other tags. Returns True if changed."""
+    if has_gfn_tag(shortcut):
+        return False
+    tags = sc_get(shortcut, "tags")
+    if not isinstance(tags, dict):
+        tags = {}
+    next_idx = max([int(k) for k in tags if str(k).isdigit()] + [-1]) + 1
+    tags[str(next_idx)] = gfn_config.SHORTCUT_TAG
+    sc_set(shortcut, "tags", tags)
+    return True
+
+
+def plan_sync(vdf, selected_ids, games, app_id):
     """
-    Build the launch command for the data format.
-    Official client (CacheStorage): --url-route with cmsId/shortName/parentGameId
-    Community clients (LevelDB): --direct-start with cmsId
+    Compute the new shortcuts.vdf content without touching disk.
+
+    Returns (new_vdf, changes, created_entries, appid_map):
+      changes: [(kind, cms_id, title, details)] with kind in ADD/UPDATE/KEEP
+      created_entries: [(title, index_key, cms_id)] for every synced shortcut
+      appid_map: { cms_id: unsigned appid }
     """
-    if "shortName" in info and "parentGameId" in info:
-        # Official NVIDIA client — launch via url-route
-        url_route = (
-            f"#?cmsId={cms_id}"
-            f"&launchSource=External"
-            f"&shortName={info['shortName']}"
-            f"&parentGameId={info['parentGameId']}"
-        )
-        return (
-            f"run --command=sh {flatpak_id} -c "
-            f"\"/app/cef/GeForceNOW --url-route='{url_route}'\""
-        )
-    else:
-        # Community client — direct start
-        return f"run {flatpak_id} --direct-start {cms_id}"
+    new_vdf = copy.deepcopy(vdf) if vdf else {"shortcuts": {}}
+    shortcuts = new_vdf.setdefault("shortcuts", {})
 
-
-def _extract_cms_id_from_shortcut(launch_opts):
-    """
-    Extract the cmsId from an existing shortcut's LaunchOptions.
-    Supports both formats (url-route and direct-start).
-    """
-    # url-route format (official client)
-    match = re.search(r"cmsId=(\d+)", launch_opts)
-    if match:
-        return match.group(1)
-    # direct-start format (community client)
-    match = re.search(r"--direct-start\s+(\S+)", launch_opts)
-    if match:
-        return match.group(1)
-    return None
-
-
-def write_shortcuts(user_dir, selected_games, all_games, flatpak_id):
-    """
-    Write the shortcuts to shortcuts.vdf.
-    Returns the number of games added and the list of (appname, index_key) written.
-    """
-    config_dir = os.path.join(user_dir, "config")
-    os.makedirs(config_dir, exist_ok=True)
-    shortcuts_file = os.path.join(config_dir, "shortcuts.vdf")
-
-    # Create the file if it does not exist
-    if not os.path.exists(shortcuts_file):
-        empty_vdf = write_binary_vdf({"shortcuts": {}})
-        with open(shortcuts_file, "wb") as f:
-            f.write(empty_vdf)
-
-    # Backup
-    backup_path = backup_file(shortcuts_file)
-    print(f"[*] Backup: {backup_path}")
-
-    # Read
-    with open(shortcuts_file, "rb") as f:
-        data = f.read()
-
-    vdf = parse_binary_vdf(data)
-    if not vdf or "shortcuts" not in vdf:
-        vdf = {"shortcuts": {}}
-
-    shortcuts = vdf["shortcuts"]
-
-    # Find the next free index
-    existing_indices = [int(k) for k in shortcuts.keys() if k.isdigit()]
-    next_idx = max(existing_indices) + 1 if existing_indices else 0
-
-    # Existing GFN shortcuts indexed by cmsId
-    existing_gfn = {}
+    existing = {}
     for idx, shortcut in shortcuts.items():
-        launch_opts = shortcut.get("LaunchOptions", "")
-        cms_id_found = _extract_cms_id_from_shortcut(launch_opts)
-        if cms_id_found:
-            existing_gfn[cms_id_found] = idx
+        cms_id = gfn_game_cms_id(shortcut)
+        if cms_id and cms_id not in existing:
+            existing[cms_id] = idx
 
-    added_count = 0
-    created_entries = []  # (appname, index_key)
-    appid_map = {}  # app_name -> appid (unsigned)
+    indices = [int(k) for k in shortcuts if str(k).isdigit()]
+    next_idx = max(indices) + 1 if indices else 0
 
-    for cms_id in selected_games:
-        if cms_id not in all_games:
+    changes, created, appid_map = [], [], {}
+    for cms_id in selected_ids:
+        info = games.get(cms_id)
+        if not info or not gfn_config.is_valid_cms_id(cms_id):
             continue
-        info = all_games[cms_id]
-        app_name = info["title"]
-        exe = '"/usr/bin/flatpak"'
-        launch_options = _build_launch_options(cms_id, info, flatpak_id)
-
-        # Generate a deterministic AppID via CRC32
-        appid = generate_shortcut_appid(exe, app_name)
-
-        if cms_id in existing_gfn:
-            # Update
-            idx = existing_gfn[cms_id]
-            shortcuts[idx]["AppName"] = app_name
-            shortcuts[idx]["Exe"] = exe
-            shortcuts[idx]["StartDir"] = '"/usr/bin"'
-            shortcuts[idx]["LaunchOptions"] = launch_options
-            shortcuts[idx]["tags"] = {"0": "GeForce NOW"}
-            # Keep the existing appid, or use the generated one
-            existing_appid = shortcuts[idx].get("appid", 0)
-            if existing_appid and existing_appid != 0:
-                appid_map[app_name] = existing_appid & 0xFFFFFFFF
-            else:
-                shortcuts[idx]["appid"] = appid
-                appid_map[app_name] = appid
-            print(f"  [~] Updated: {app_name}")
-            created_entries.append((app_name, idx))
+        fields = desired_fields(cms_id, info, app_id)
+        if cms_id in existing:
+            idx = existing[cms_id]
+            shortcut = shortcuts[idx]
+            details = []
+            for name, value in fields.items():
+                old = sc_get(shortcut, name)
+                if old != value:
+                    details.append(f"{name}: {old!r} -> {value!r}")
+                    sc_set(shortcut, name, value)
+            if _ensure_tag(shortcut):
+                details.append(f"tags: + {gfn_config.SHORTCUT_TAG!r}")
+            appid = sc_get(shortcut, "appid", 0) or 0
+            if not appid:
+                appid = generate_shortcut_appid(EXE, info["title"])
+                sc_set(shortcut, "appid", appid)
+                details.append("appid: generated")
+            changes.append(("UPDATE" if details else "KEEP", cms_id, info["title"], details))
         else:
-            # New shortcut
-            new_shortcut = {
-                "appid": appid,
-                "AppName": app_name,
-                "Exe": exe,
-                "StartDir": '"/usr/bin"',
+            idx = str(next_idx)
+            next_idx += 1
+            appid = generate_shortcut_appid(EXE, info["title"])
+            shortcut = {"appid": appid}
+            shortcut.update(fields)
+            shortcut.update({
                 "icon": "",
                 "ShortcutPath": "",
-                "LaunchOptions": launch_options,
                 "IsHidden": 0,
                 "AllowDesktopConfig": 1,
                 "AllowOverlay": 1,
@@ -184,203 +147,209 @@ def write_shortcuts(user_dir, selected_games, all_games, flatpak_id):
                 "DevkitGameID": "",
                 "DevkitOverrideAppID": 0,
                 "LastPlayTime": 0,
-                "FlatpakAppID": flatpak_id,
-                "tags": {"0": "GeForce NOW"},
-            }
-            idx_key = str(next_idx)
-            shortcuts[idx_key] = new_shortcut
-            appid_map[app_name] = appid
-            print(f"  [+] Added: {app_name}")
-            created_entries.append((app_name, idx_key))
-            next_idx += 1
-            added_count += 1
-
-    # Write
-    binary_data = write_binary_vdf(vdf)
-    with open(shortcuts_file, "wb") as f:
-        f.write(binary_data)
-
-    print(f"\n[+] Added {added_count} new shortcut(s) to {shortcuts_file}")
-
-    return added_count, created_entries, appid_map
+                "tags": {"0": gfn_config.SHORTCUT_TAG},
+            })
+            shortcuts[idx] = shortcut
+            changes.append(("ADD", cms_id, info["title"],
+                            [f"Exe={EXE} LaunchOptions={fields['LaunchOptions']!r} "
+                             f"FlatpakAppID={app_id}"]))
+        appid_map[cms_id] = appid & 0xFFFFFFFF
+        created.append((info["title"], idx, cms_id))
+    return new_vdf, changes, created, appid_map
 
 
+def format_changes(changes, games, untouched_count):
+    lines = []
+    for kind, cms_id, title, details in changes:
+        store = games.get(cms_id, {}).get("store", "?")
+        mark = {"ADD": "+", "UPDATE": "~", "KEEP": "="}[kind]
+        lines.append(f"  {mark} {kind:<6} {title} [{store}] cmsId={cms_id}")
+        for d in details:
+            lines.append(f"             {d}")
+    counts = {k: sum(1 for c in changes if c[0] == k) for k in ("ADD", "UPDATE", "KEEP")}
+    lines.append(f"\n  Summary: {counts['ADD']} to add, {counts['UPDATE']} to update, "
+                 f"{counts['KEEP']} unchanged; {untouched_count} other shortcut(s) left as they are.")
+    return "\n".join(lines)
 
 
-def main():
+def load_shortcuts(shortcuts_file):
+    """Return (vdf_dict, error). A missing file is an empty shortcut list."""
+    if not os.path.exists(shortcuts_file):
+        return {"shortcuts": {}}, None
+    with open(shortcuts_file, "rb") as f:
+        data = f.read()
+    vdf = parse_binary_vdf(data)
+    if not vdf or "shortcuts" not in vdf:
+        if len(data) > 16:
+            return None, "shortcuts.vdf exists but could not be parsed"
+        return {"shortcuts": {}}, None
+    return vdf, None
+
+
+def write_shortcuts_file(shortcuts_file, vdf, make_backup=True):
+    """Back up, write and verify shortcuts.vdf. Returns the backup path (or None)."""
+    os.makedirs(os.path.dirname(shortcuts_file), exist_ok=True)
+    backup = None
+    if make_backup and os.path.exists(shortcuts_file):
+        backup = backup_file(shortcuts_file)
+    data = write_binary_vdf(vdf)
+    tmp = shortcuts_file + ".gfnsync-tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, shortcuts_file)
+    with open(shortcuts_file, "rb") as f:
+        if parse_binary_vdf(f.read()) != parse_binary_vdf(data):
+            raise RuntimeError("shortcuts.vdf did not read back correctly")
+    return backup
+
+
+def ensure_steam_closed():
+    """Steam rewrites shortcuts.vdf on exit, so never write while it runs."""
+    if not is_steam_running():
+        return True
+    if not gui_yesno("Steam is running",
+                     "Steam must be closed before shortcuts.vdf can be written,\n"
+                     "otherwise it overwrites the changes when it exits.\n\n"
+                     "Ask Steam to exit now?"):
+        return False
+    print("[*] Asking Steam to exit...")
+    return request_steam_shutdown()
+
+
+def patch_icons(vdf, created, grid_dir, appid_map):
+    """Point empty 'icon' fields of synced shortcuts at their grid image."""
+    patched = 0
+    shortcuts = vdf["shortcuts"]
+    for _title, idx, cms_id in created:
+        sc = shortcuts.get(idx)
+        if sc is None or sc_get(sc, "icon"):
+            continue
+        for ext in (".jpg", ".png", ".webp"):
+            path = os.path.join(grid_dir, f"{appid_map[cms_id]}{ext}")
+            if os.path.exists(path):
+                sc_set(sc, "icon", path)
+                patched += 1
+                break
+    return patched
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Sync the GeForce NOW library to Steam.")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="print the shortcut diff for all owned games and write nothing")
+    parser.add_argument("--all", action="store_true",
+                        help="sync every owned game without the selection wizard")
+    args = parser.parse_args(argv)
+
     print("╔══════════════════════════════════════════════════╗")
     print("║  GeForce NOW — Library Sync                     ║")
     print("╚══════════════════════════════════════════════════╝\n")
+    if args.dry_run:
+        print("[DRY RUN] Nothing will be written.\n")
 
-    # ── Step 0: detect the GFN backend ──
-    flatpak_id, cache_dir, backend_name = detect_gfn_backend()
-    if not flatpak_id:
-        gui_error("No backend found",
-                  "No GeForce NOW application detected.\n"
-                  "Install the official NVIDIA client or gfn-electron via Flatpak.")
-        sys.exit(1)
-    print(f"[✓] Backend detected: {backend_name}")
-    print(f"    Flatpak: {flatpak_id}\n")
+    # ── Step 0: detect gfn-electron ──
+    app_id, userdata = gfn_config.detect_backend()
+    if not app_id:
+        gui_error("gfn-electron not found",
+                  "The GeForce NOW Electron Flatpak is not installed.\n"
+                  "Install it with:\n"
+                  f"flatpak install flathub {gfn_config.FLATPAK_APP_IDS[0]}")
+        return 1
+    print(f"[✓] gfn-electron Flatpak: {app_id}")
+    if not userdata:
+        gui_error("No gfn-electron data",
+                  "gfn-electron has no data directory yet.\n"
+                  "Open it, sign in, browse your Library, then close it and retry.")
+        return 1
+    print(f"    Data: {userdata}\n")
 
     # ── Step 1: extract the games ──
-    print("[*] Scanning the GFN cache...")
-    all_games = extract_games(flatpak_id)
+    print("[*] Reading the GeForce NOW library cache...")
+    all_games = extract_games(userdata)
     if not all_games:
         gui_error("No games found",
-                  "The GeForce NOW cache is empty.\n"
-                  "Open the GFN app, sign in, browse your Library,\n"
+                  "No owned games were found in the gfn-electron cache.\n"
+                  "Open gfn-electron, sign in, browse your Library,\n"
                   "then close it and run this script again.")
-        sys.exit(1)
-
-    print(f"[✓] Found {len(all_games)} games.\n")
+        return 1
+    print(f"[✓] Found {len(all_games)} owned games.\n")
 
     # ── Step 2: detect the active Steam profile ──
     user_dir, steam3_id = get_active_steam_user_dir()
     if not user_dir:
         gui_error("Steam not found", "No active Steam user profile found.")
-        sys.exit(1)
+        return 1
     print(f"[*] Active Steam profile: {steam3_id}\n")
-
-    already_synced = set()
     shortcuts_file = os.path.join(user_dir, "config", "shortcuts.vdf")
-    if os.path.exists(shortcuts_file):
-        with open(shortcuts_file, "rb") as f:
-            existing_vdf = parse_binary_vdf(f.read())
-        if existing_vdf and "shortcuts" in existing_vdf:
-            for _, shortcut in existing_vdf["shortcuts"].items():
-                launch_opts = shortcut.get("LaunchOptions", "")
-                found_id = _extract_cms_id_from_shortcut(launch_opts)
-                if found_id:
-                    already_synced.add(found_id)
-
+    vdf, err = load_shortcuts(shortcuts_file)
+    if err:
+        gui_error("Cannot read shortcuts.vdf", f"{err}:\n{shortcuts_file}\nNothing was changed.")
+        return 1
+    already_synced = {c for c in (gfn_game_cms_id(s) for s in vdf["shortcuts"].values()) if c}
     if already_synced:
         print(f"[*] {len(already_synced)} game(s) already synced in Steam.\n")
 
-    # ── Step 3: pick stores ──
-    by_store = group_games_by_store(all_games)
-    store_counts = {store: len(games) for store, games in by_store.items()}
-
-    selected_stores = gui_checklist_stores(store_counts)
-    if not selected_stores:
-        gui_info("Cancelled", "No store selected. Operation cancelled.")
-        sys.exit(0)
-
-    # Keep only games from the selected stores
-    filtered_by_store = {s: g for s, g in by_store.items() if s in selected_stores}
-    total_filtered = sum(len(g) for g in filtered_by_store.values())
-    print(f"\n[✓] {len(selected_stores)} store(s) selected — {total_filtered} games.\n")
-
-    # ── Step 4: pick games ──
-    selected_cms_ids = gui_checklist_games(filtered_by_store, already_synced)
-    if not selected_cms_ids:
-        gui_info("Cancelled", "No game selected. Operation cancelled.")
-        sys.exit(0)
-
-    print(f"\n[✓] {len(selected_cms_ids)} game(s) selected for sync.\n")
-
-    # ── Step 5: close Steam (required before writing) ──
-    steam_was_running = is_steam_running()
-    if steam_was_running:
-        print("[*] Closing Steam (required to write shortcuts.vdf)...")
-        # Try a clean shutdown
-        subprocess.run(["steam", "-shutdown"], capture_output=True, timeout=5)
-        time.sleep(3)
-        # Force it if Steam is still running
-        if is_steam_running():
-            subprocess.run(["killall", "-9", "steam"], capture_output=True)
-            time.sleep(2)
-        # Wait until it has fully exited
-        for _ in range(20):
-            if not is_steam_running():
-                break
-            time.sleep(0.5)
-        time.sleep(2)  # Let the filesystem settle
-        print("[✓] Steam closed.\n")
-
-    # ── Step 6: write the shortcuts ──
-
-    print(f"[*] Processing Steam profile: {steam3_id}")
-    total_added, all_created, all_appid_maps = write_shortcuts(
-        user_dir, selected_cms_ids, all_games, flatpak_id
-    )
-
-    # Verify
-    shortcuts_path = os.path.join(user_dir, "config", "shortcuts.vdf")
-    if os.path.exists(shortcuts_path):
-        file_size = os.path.getsize(shortcuts_path)
-        print(f"[✓] File verified: {shortcuts_path} ({file_size} bytes)")
-        # Read it back to check integrity
-        with open(shortcuts_path, "rb") as f:
-            verify_data = f.read()
-        verify_vdf = parse_binary_vdf(verify_data)
-        if verify_vdf and "shortcuts" in verify_vdf:
-            n = len(verify_vdf["shortcuts"])
-            print(f"[✓] {n} shortcut(s) in the file in total.")
-        else:
-            print("[!] WARNING: the VDF file looks corrupt after writing!")
+    # ── Steps 3-4: pick stores and games ──
+    if args.dry_run or args.all:
+        selected_cms_ids = sorted(all_games, key=lambda c: all_games[c]["title"].lower())
     else:
-        print(f"[!] WARNING: the file was not created: {shortcuts_path}")
+        by_store = group_games_by_store(all_games)
+        selected_stores = gui_checklist_stores({s: len(g) for s, g in by_store.items()})
+        if not selected_stores:
+            gui_info("Cancelled", "No store selected. Operation cancelled.")
+            return 0
+        filtered = {s: g for s, g in by_store.items() if s in selected_stores}
+        selected_cms_ids = gui_checklist_games(filtered, already_synced)
+        if not selected_cms_ids:
+            gui_info("Cancelled", "No game selected. Operation cancelled.")
+            return 0
+    print(f"[✓] {len(selected_cms_ids)} game(s) selected for sync.\n")
 
-    # ── Step 7: native GFN artwork ──
-    if all_created:
-        print(f"\n[*] Fetching native GFN artwork...")
-        native_count, _ = fetch_native_artworks(
-            user_dir, all_created, all_appid_maps, all_games, flatpak_id
-        )
-        print(f"[✓] Fetched {native_count} images.")
+    # ── Step 5: plan and show the diff ──
+    new_vdf, changes, created, appid_map = plan_sync(vdf, selected_cms_ids, all_games, app_id)
+    touched = {idx for _t, idx, _c in created}
+    untouched = sum(1 for idx in vdf["shortcuts"] if idx not in touched)
+    print("[*] Shortcut changes:")
+    print(format_changes(changes, all_games, untouched))
+    print()
+    if args.dry_run:
+        print(f"[DRY RUN] {shortcuts_file} was not modified.")
+        return 0
 
-        # Fill the 'icon' field in shortcuts.vdf with the grid image
-        grid_dir = get_grid_dir(user_dir)
-        with open(shortcuts_path, "rb") as f:
-            vdf_data = parse_binary_vdf(f.read())
-        if vdf_data and "shortcuts" in vdf_data:
-            patched = 0
-            for _idx, sc in vdf_data["shortcuts"].items():
-                sc_appid = sc.get("appid", 0) & 0xFFFFFFFF
-                if not sc.get("icon"):
-                    # Look for an existing grid image
-                    for ext in [".jpg", ".png", ".webp"]:
-                        icon_path = os.path.join(grid_dir, f"{sc_appid}{ext}")
-                        if os.path.exists(icon_path):
-                            sc["icon"] = icon_path
-                            patched += 1
-                            break
-            if patched:
-                with open(shortcuts_path, "wb") as f:
-                    f.write(write_binary_vdf(vdf_data))
-                print(f"[✓] Added {patched} icon(s) to shortcuts.vdf.\n")
-            else:
-                print()
+    # ── Step 6: write (Steam must be closed) ──
+    if not ensure_steam_closed():
+        gui_error("Steam is still running",
+                  "Close Steam and run GFN Sync again. Nothing was written.")
+        return 1
+    if is_steam_running():  # re-check right before writing
+        gui_error("Steam is running", "Steam started again. Nothing was written.")
+        return 1
+    backup = write_shortcuts_file(shortcuts_file, new_vdf)
+    if backup:
+        print(f"[*] Backup: {backup}")
+    print(f"[✓] Wrote {shortcuts_file}")
 
-    # ── Step 8: summary + restart Steam ──
-    summary = (
-        f"Sync complete!\n\n"
-        f"• {len(selected_cms_ids)} games synced\n"
-        f"• {total_added} new shortcuts added\n"
-        f"• Steam category: \"GeForce NOW\"\n\n"
-        f"Steam will now restart."
-    )
+    # ── Step 7: artwork ──
+    print("\n[*] Fetching native GFN artwork...")
+    image_count, _missing = fetch_native_artworks(user_dir, created, appid_map, all_games, userdata)
+    print(f"[✓] {image_count} images in place.")
+    patched = patch_icons(new_vdf, created, get_grid_dir(user_dir), appid_map)
+    if patched and not is_steam_running():
+        write_shortcuts_file(shortcuts_file, new_vdf, make_backup=False)
+        print(f"[✓] Set {patched} shortcut icon(s).")
+
+    # ── Step 8: summary ──
+    added = sum(1 for c in changes if c[0] == "ADD")
+    summary = (f"Sync complete!\n\n"
+               f"• {len(created)} games synced\n"
+               f"• {added} new shortcuts added\n"
+               f"• Steam category: \"{gfn_config.SHORTCUT_TAG}\"")
     gui_info("Sync complete", summary)
-    print(f"\n{'='*50}")
-    print(summary)
-    print(f"{'='*50}\n")
-
-    # Restart Steam and close the terminal
-    print("[*] Restarting Steam...")
-    subprocess.Popen(
-        ["steam"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-    time.sleep(1)
-    # Close the terminal (kill the parent shell)
-    try:
-        os.kill(os.getppid(), 15)  # SIGTERM
-    except Exception:
-        pass
-    sys.exit(0)
+    print(f"\n{summary}\n")
+    if gui_yesno("Start Steam?", "Start Steam now?"):
+        start_steam()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

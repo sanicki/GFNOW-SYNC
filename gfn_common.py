@@ -3,13 +3,19 @@
 gfn_common.py — Shared module for the GeForce NOW SteamOS suite.
 
 Contains:
-- Binary VDF reader/writer (shortcuts.vdf)
+- gfn-electron library extraction (Service Worker CacheStorage)
+- Chromium Simple Cache entry parser (library data and artwork)
+- Binary VDF reader/writer (shortcuts.vdf) and shortcut helpers
 - GUI helpers (kdialog with terminal fallback)
-- Automatic GFN backend detection (Flatpak)
-- Steam path resolution
+- Steam path resolution and process checks
+
+Backend constants (app IDs, data paths) live in gfn_config.py.
 """
 
 import binascii
+import datetime
+import gzip
+import json
 import os
 import re
 import struct
@@ -22,52 +28,10 @@ import shutil
 import subprocess
 import time
 
-# ──────────────────────────────────────────────
-# Supported GFN Flatpaks
-# ──────────────────────────────────────────────
-GFN_BACKENDS = [
-    {
-        "id": "com.nvidia.geforcenow",
-        "name": "NVIDIA GeForce NOW (official)",
-        "cache_paths": [
-            "~/.var/app/com.nvidia.geforcenow/.local/state/NVIDIA/GeForceNOW/CefCache/Default/Local Storage/leveldb",
-            "~/.var/app/com.nvidia.geforcenow/config/GeForceNOW/Local Storage/leveldb",
-            "~/.var/app/com.nvidia.geforcenow/config/geforcenow/Local Storage/leveldb",
-        ],
-    },
-    {
-        "id": "com.github.hmlendea.gfn-electron",
-        "name": "GFN Electron (community)",
-        "cache_paths": [
-            "~/.var/app/com.github.hmlendea.gfn-electron/config/gfn-electron/Local Storage/leveldb",
-            "~/.config/gfn-electron/Local Storage/leveldb",
-        ],
-    },
-    {
-        "id": "com.github.hmlendea.geforcenow-electron",
-        "name": "GeForce NOW Electron (community, legacy)",
-        "cache_paths": [
-            "~/.var/app/com.github.hmlendea.geforcenow-electron/config/geforcenow-electron/Local Storage/leveldb",
-            "~/.config/geforcenow-electron/Local Storage/leveldb",
-        ],
-    },
-]
+import gfn_config
 
 STEAMGRIDDB_API_BASE = "https://www.steamgriddb.com/api/v2"
 CONFIG_DIR = os.path.expanduser("~/.config/gfn-sync")
-
-
-# ──────────────────────────────────────────────
-# GFN backend detection
-# ──────────────────────────────────────────────
-def detect_gfn_backend():
-    """Detect the installed GFN Flatpak; return (flatpak_id, cache_dir, name) or (None, None, None)."""
-    for backend in GFN_BACKENDS:
-        for cache_path in backend["cache_paths"]:
-            expanded = os.path.expanduser(cache_path)
-            if os.path.exists(expanded):
-                return backend["id"], expanded, backend["name"]
-    return None, None, None
 
 
 # ──────────────────────────────────────────────
@@ -149,194 +113,173 @@ def get_grid_dir(user_dir):
 
 
 # ──────────────────────────────────────────────
-# Game extraction
+# Chromium Simple Cache entries
 # ──────────────────────────────────────────────
-def extract_games(flatpak_id):
-    """
-    Extract games from the GFN cache.
-    Tries CacheStorage first (official NVIDIA client),
-    then LevelDB (community clients).
-    Returns a dict: { cmsId: {"title": str, "store": str, ...} }
-    """
-    # Try CacheStorage (official client)
-    cachestorage_dirs = [
-        f"~/.var/app/{flatpak_id}/.local/state/NVIDIA/GeForceNOW/CefCache/Default/Service Worker/CacheStorage",
-    ]
-    for cs_dir in cachestorage_dirs:
-        expanded = os.path.expanduser(cs_dir)
-        if os.path.exists(expanded):
-            games = _extract_from_cachestorage(expanded)
-            if games:
-                return games
+# Layout of a *_0 file (net/disk_cache/simple/simple_entry_format.h; both
+# structs are 24 bytes, confirmed against a real gfn-electron cache):
+#   SimpleFileHeader(24) | key | stream 1 (body) | SimpleFileEOF(24)
+#   | stream 0 (headers/metadata) | [SHA-256 of key, 32] | SimpleFileEOF(24)
+_SIMPLE_CACHE_INITIAL_MAGIC = 0xFCFB6D1BA7725C30
+_SIMPLE_CACHE_EOF_MAGIC = 0xF4FA6F45970D41D8
+_SC_HEADER_SIZE = 24
+_SC_EOF_SIZE = 24
+_SC_FLAG_KEY_SHA256 = 2
 
-    # Fallback: LevelDB (community clients)
-    for backend in GFN_BACKENDS:
-        if backend["id"] == flatpak_id:
-            for cache_path in backend["cache_paths"]:
-                expanded = os.path.expanduser(cache_path)
-                if os.path.exists(expanded):
-                    games = _extract_from_leveldb(expanded)
-                    if games:
-                        return games
 
-    return {}
+def parse_simple_cache_bytes(data):
+    """Return (key, body) for a Simple Cache *_0 file, or (None, None)."""
+    if len(data) < _SC_HEADER_SIZE + _SC_EOF_SIZE:
+        return None, None
+    if struct.unpack("<Q", data[:8])[0] != _SIMPLE_CACHE_INITIAL_MAGIC:
+        return None, None
+    key_length = struct.unpack("<I", data[12:16])[0]
+    key_end = _SC_HEADER_SIZE + key_length
+    if key_length == 0 or key_end > len(data) - _SC_EOF_SIZE:
+        return None, None
+    key = data[_SC_HEADER_SIZE:key_end].decode("utf-8", errors="replace")
+
+    eof0 = len(data) - _SC_EOF_SIZE
+    magic, flags, _crc, stream0_size = struct.unpack("<QIII", data[eof0:eof0 + 20])
+    if magic != _SIMPLE_CACHE_EOF_MAGIC:
+        return key, None
+    sha_size = 32 if flags & _SC_FLAG_KEY_SHA256 else 0
+    eof1 = eof0 - sha_size - stream0_size - _SC_EOF_SIZE
+    if eof1 < key_end:
+        return key, None
+    if struct.unpack("<Q", data[eof1:eof1 + 8])[0] != _SIMPLE_CACHE_EOF_MAGIC:
+        return key, None
+    return key, data[key_end:eof1]
+
+
+def parse_simple_cache_file(filepath):
+    try:
+        with open(filepath, "rb") as f:
+            return parse_simple_cache_bytes(f.read())
+    except OSError:
+        return None, None
+
+
+def normalize_cache_key(key):
+    """
+    Turn a cache key into a plain URL.
+    HTTP cache keys look like "1/0/https://host/path" or
+    "1/0/_dk_<site> <site> https://host/path"; CacheStorage keys are the URL.
+    """
+    if not key:
+        return ""
+    url = key.strip().split(" ")[-1]
+    return re.sub(r"^(\d+/\d+/)+", "", url)
+
+
+# ──────────────────────────────────────────────
+# Game extraction (gfn-electron CacheStorage)
+# ──────────────────────────────────────────────
+# The GFN web app's service worker caches its GraphQL responses
+# (https://apps.gxn.nvidia.com/graphql) in CacheStorage. Bodies there are
+# stored already decoded, even when the saved headers still say br/gzip.
+# A game is a JSON object with "title", "images" and "variants"; a variant's
+# "id" is the cmsId, and the owned/launchable variant has
+# gfn.library.selected == true (one per game).
+
+def _owned_variant(variant):
+    gfn = variant.get("gfn")
+    library = gfn.get("library") if isinstance(gfn, dict) else None
+    return isinstance(library, dict) and library.get("selected") is True
+
+
+def _iter_game_objects(node):
+    stack = [node]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            variants = cur.get("variants")
+            if isinstance(variants, list) and isinstance(cur.get("title"), str):
+                yield cur
+            stack.extend(cur.values())
+        elif isinstance(cur, list):
+            stack.extend(cur)
+
+
+def _decode_cached_body(body):
+    if body[:2] == b"\x1f\x8b":
+        try:
+            body = gzip.decompress(body)
+        except (OSError, EOFError):
+            return None
+    if b'"variants"' not in body:
+        return None
+    try:
+        return json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+
+
+_INVISIBLE_RE = re.compile("[\u200b-\u200f\u2060\ufeff]")
+
+
+def clean_title(title):
+    """Drop zero-width/invisible characters and collapse whitespace."""
+    return " ".join(_INVISIBLE_RE.sub("", title).split())
 
 
 def _extract_from_cachestorage(cachestorage_dir):
     """
-    Extract games from Service Worker CacheStorage files.
-    Format used by the official NVIDIA GeForce NOW client.
-    Returns a dict: { variant_id: {"title", "store", "shortName", "parentGameId", "images"} }
-    Only variants with "selected: true" are included.
-    """
-    games = {}
+    Extract owned games from gfn-electron's Service Worker CacheStorage.
+    Returns { cmsId: {"title": str, "store": str, "images": {TYPE: url}} }.
 
-    for root, _, files in os.walk(cachestorage_dir):
+    Responses are applied oldest first, so when the same game appears in
+    several cached responses, the newest one decides which variant (if any)
+    is selected.
+    """
+    entries = []
+    for root, _dirs, files in os.walk(cachestorage_dir):
         for filename in files:
-            filepath = os.path.join(root, filename)
+            if not filename.endswith("_0"):
+                continue
+            path = os.path.join(root, filename)
             try:
-                with open(filepath, "rb") as f:
-                    content = f.read()
-                text = content.decode("utf-8", errors="ignore")
-
-                # Skip files that don't contain game data
-                if '"__typename":"GameItem"' not in text:
-                    continue
-
-                # Split by GameItem to isolate each game block
-                parts = text.split('"__typename":"GameItem"')
-
-                for part in parts[1:]:
-                    # Extract game UUID (first UUID after "id":)
-                    id_match = re.search(r'"id"\s*:\s*"([0-9a-f-]{36})"', part)
-                    if not id_match:
-                        continue
-                    game_uuid = id_match.group(1)
-
-                    # Extract title
-                    title_match = re.search(r'"title"\s*:\s*"([^"]+)"', part)
-                    if not title_match:
-                        continue
-                    title = title_match.group(1).strip()
-
-                    # Extract image URLs
-                    images = {}
-                    hero_match = re.search(r'"HERO_IMAGE"\s*:\s*"([^"]+)"', part)
-                    banner_match = re.search(r'"TV_BANNER"\s*:\s*"([^"]+)"', part)
-                    if hero_match:
-                        images["hero"] = hero_match.group(1)
-                    if banner_match:
-                        images["banner"] = banner_match.group(1)
-
-                    # Additional image types (generic capture)
-                    extra_img_pattern = re.finditer(
-                        r'"(\w*(?:BOX_ART|KEY_ART|LOGO|TILE|ICON|STORE_IMAGE|SMALL_IMAGE)\w*)"'
-                        r'\s*:\s*"(https?://[^"]+)"',
-                        part,
-                        re.IGNORECASE,
-                    )
-                    for img_match in extra_img_pattern:
-                        key = img_match.group(1).lower()
-                        url = img_match.group(2)
-                        if "box" in key or "key" in key:
-                            images.setdefault("boxArt", url)
-                        elif "logo" in key:
-                            images.setdefault("logo", url)
-                        elif "tile" in key or "small" in key:
-                            images.setdefault("tile", url)
-                        elif "icon" in key:
-                            images.setdefault("icon", url)
-
-                    # Find variants with selected=true
-                    variant_pattern = re.compile(
-                        r'"id"\s*:\s*"(\d+)"\s*,'
-                        r'.*?"shortName"\s*:\s*"([^"]*)"'
-                        r'.*?"appStore"\s*:\s*"([^"]+)"'
-                        r'.*?"selected"\s*:\s*(true|false)',
-                        re.DOTALL,
-                    )
-
-                    # Limit search to the variants section
-                    variants_start = part.find('"variants"')
-                    if variants_start == -1:
-                        continue
-                    variants_section = part[variants_start:]
-
-                    for var_match in variant_pattern.finditer(variants_section):
-                        variant_id = var_match.group(1)
-                        short_name = var_match.group(2)
-                        app_store = var_match.group(3)
-                        selected = var_match.group(4) == "true"
-
-                        if selected and variant_id not in games:
-                            games[variant_id] = {
-                                "title": title,
-                                "store": _normalize_store_name(app_store),
-                                "shortName": short_name,
-                                "parentGameId": game_uuid,
-                                "images": images,
-                            }
-
-            except Exception:
+                entries.append((os.path.getmtime(path), path))
+            except OSError:
                 continue
 
-    return games
-
-
-def _extract_from_leveldb(leveldb_dir):
-    """
-    Scan LevelDB files to extract GFN games.
-    Format used by community clients (gfn-electron).
-    Returns a dict: { cmsId: {"title": str, "store": str} }
-    """
-    games = {}
-
-    cms_pattern = re.compile(br'"cmsId"\s*:\s*"?([^",}\s]+)"?')
-    title_pattern = re.compile(br'"title"\s*:\s*"([^"]+)"')
-    store_patterns = [
-        re.compile(br'"store"\s*:\s*"([^"]+)"'),
-        re.compile(br'"storeName"\s*:\s*"([^"]+)"'),
-        re.compile(br'"platform"\s*:\s*"([^"]+)"'),
-        re.compile(br'"storeFrontName"\s*:\s*"([^"]+)"'),
-    ]
-
-    for root, _, files in os.walk(leveldb_dir):
-        for filename in files:
-            if not filename.endswith((".ldb", ".log")):
+    by_game = {}  # game id -> (cms_id or None, info)
+    for _mtime, path in sorted(entries):
+        _key, body = parse_simple_cache_file(path)
+        if not body:
+            continue
+        doc = _decode_cached_body(body)
+        if doc is None:
+            continue
+        for game in _iter_game_objects(doc):
+            game_id = str(game.get("id") or game["title"])
+            selected = [v for v in game["variants"]
+                        if isinstance(v, dict) and _owned_variant(v)
+                        and gfn_config.is_valid_cms_id(str(v.get("id", "")))]
+            if not selected:
+                # The newest data says nothing is selected for this game.
+                if any(isinstance(v, dict) and isinstance(v.get("gfn"), dict)
+                       and isinstance(v["gfn"].get("library"), dict)
+                       for v in game["variants"]):
+                    by_game[game_id] = (None, None)
                 continue
-            filepath = os.path.join(root, filename)
-            try:
-                with open(filepath, "rb") as f:
-                    content = f.read()
+            variant = selected[0]
+            images = game.get("images") if isinstance(game.get("images"), dict) else {}
+            by_game[game_id] = (str(variant["id"]), {
+                "title": clean_title(game["title"]),
+                "store": _normalize_store_name(str(variant.get("appStore", ""))),
+                "images": {k: v for k, v in images.items()
+                           if isinstance(v, str) and v.startswith("https://")},
+            })
 
-                for cms_match in cms_pattern.finditer(content):
-                    cms_id = cms_match.group(1).decode("utf-8", errors="ignore").strip('"\'')
-                    if not cms_id or len(cms_id) < 3:
-                        continue
+    return {cms_id: info for cms_id, info in by_game.values() if cms_id}
 
-                    start = max(0, cms_match.start() - 500)
-                    end = min(len(content), cms_match.end() + 500)
-                    window = content[start:end]
 
-                    title_match = title_pattern.search(window)
-                    title = title_match.group(1).decode("utf-8", errors="ignore") if title_match else None
-
-                    store = "Unknown"
-                    for sp in store_patterns:
-                        store_match = sp.search(window)
-                        if store_match:
-                            store = store_match.group(1).decode("utf-8", errors="ignore")
-                            break
-
-                    store = _normalize_store_name(store)
-
-                    if title and cms_id not in games:
-                        games[cms_id] = {"title": title, "store": store}
-
-            except Exception:
-                continue
-
-    return games
+def extract_games(userdata_dir):
+    """Return the owned games for a gfn-electron userData directory."""
+    cs_dir = os.path.join(userdata_dir, gfn_config.CACHESTORAGE_SUBDIR)
+    if not os.path.isdir(cs_dir):
+        return {}
+    return _extract_from_cachestorage(cs_dir)
 
 
 def _normalize_store_name(store):
@@ -352,9 +295,11 @@ def _normalize_store_name(store):
         return "Xbox / Microsoft"
     elif "gog" in store_lower:
         return "GOG"
-    elif store_lower in ("ea", "ea app", "ea play") or "origin" in store_lower:
+    elif "battle" in store_lower:
+        return "Battle.net"
+    elif store_lower in ("ea", "ea app", "ea_app", "ea play") or "origin" in store_lower:
         return "EA App"
-    return store if store != "Unknown" else "Other"
+    return store if store else "Other"
 
 
 # ──────────────────────────────────────────────
@@ -462,10 +407,73 @@ def generate_shortcut_appid(exe, app_name):
 
 
 def backup_file(filepath):
-    """Create a backup copy of a file."""
-    backup_path = filepath + ".bak"
+    """
+    Create a timestamped backup copy of a file and return its path.
+    Each run gets its own backup, so the pre-sync state is never overwritten.
+    """
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup_path = f"{filepath}.gfnsync-{stamp}.bak"
+    n = 1
+    while os.path.exists(backup_path):
+        backup_path = f"{filepath}.gfnsync-{stamp}-{n}.bak"
+        n += 1
     shutil.copyfile(filepath, backup_path)
     return backup_path
+
+
+# ──────────────────────────────────────────────
+# Shortcut helpers
+# ──────────────────────────────────────────────
+# Steam is not consistent about key case in shortcuts.vdf (for example
+# "AppName" vs "appname", "Exe" vs "exe"), so keys are matched case-insensitively.
+
+def sc_key(shortcut, name):
+    """Return the existing key in `shortcut` matching `name` (any case), or None."""
+    lname = name.lower()
+    for key in shortcut:
+        if key.lower() == lname:
+            return key
+    return None
+
+
+def sc_get(shortcut, name, default=None):
+    key = sc_key(shortcut, name)
+    return shortcut[key] if key is not None else default
+
+
+def sc_set(shortcut, name, value):
+    """Set a field, reusing the existing key's spelling if there is one."""
+    shortcut[sc_key(shortcut, name) or name] = value
+
+
+def has_gfn_tag(shortcut):
+    tags = sc_get(shortcut, "tags", {})
+    if not isinstance(tags, dict):
+        return False
+    return any(isinstance(t, str) and t.strip().lower() == gfn_config.SHORTCUT_TAG.lower()
+               for t in tags.values())
+
+
+_DIRECT_START_RE = re.compile(r"(?:^|\s)--direct-start\s+(\d+)(?=\s|$)")
+
+
+def direct_start_cms_id(launch_options):
+    """Return the cmsId from `--direct-start <digits>`, or None."""
+    match = _DIRECT_START_RE.search(launch_options or "")
+    return match.group(1) if match else None
+
+
+def gfn_game_cms_id(shortcut):
+    """cmsId of a GFN Sync game shortcut: GeForce NOW tag + --direct-start <digits>."""
+    if not has_gfn_tag(shortcut):
+        return None
+    return direct_start_cms_id(str(sc_get(shortcut, "LaunchOptions", "")))
+
+
+def build_launch_options(app_id, cms_id):
+    if not gfn_config.is_valid_cms_id(cms_id):
+        raise ValueError(f"invalid cmsId: {cms_id!r}")
+    return f"run {app_id} --direct-start {cms_id}"
 
 
 # ──────────────────────────────────────────────
@@ -693,23 +701,53 @@ def gui_checklist_cleanup(shortcuts_list):
 
 
 # ──────────────────────────────────────────────
-# Steam management (kill / restart)
+# Steam process checks
 # ──────────────────────────────────────────────
+_STEAM_PROCESS_NAMES = {"steam", "steamwebhelper"}
+
+
 def is_steam_running():
-    """Check whether Steam is running."""
+    """Check whether the Steam client (or its web helper) is running."""
     try:
-        result = subprocess.run(["pgrep", "-x", "steam"], capture_output=True)
-        return result.returncode == 0
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        pids = []
+    for pid in pids:
+        try:
+            with open(f"/proc/{pid}/comm") as f:
+                if f.read().strip() in _STEAM_PROCESS_NAMES:
+                    return True
+        except OSError:
+            continue
+    if not pids:
+        try:
+            return subprocess.run(["pgrep", "-x", "steam"],
+                                  capture_output=True).returncode == 0
+        except Exception:
+            return False
+    return False
+
+
+def request_steam_shutdown(timeout=30):
+    """Ask Steam to exit cleanly and wait. Returns True once it has exited."""
+    try:
+        subprocess.run(["steam", "-shutdown"], capture_output=True, timeout=10)
     except Exception:
-        return False
+        pass
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not is_steam_running():
+            time.sleep(2)  # let Steam finish writing its own files
+            return not is_steam_running()
+        time.sleep(1)
+    return False
 
 
-def restart_steam():
-    """Kill and restart Steam."""
+def start_steam():
+    """Start Steam detached from this process."""
     try:
-        subprocess.run(["killall", "steam"], capture_output=True)
-        time.sleep(3)
-        subprocess.Popen(["steam"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(["steam"], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
         return True
     except Exception:
         return False
@@ -768,25 +806,6 @@ def download_file(url, dest_path):
 # ──────────────────────────────────────────────
 # Native GFN artwork (no API key)
 # ──────────────────────────────────────────────
-
-# Chromium Simple Cache format constants
-_SIMPLE_CACHE_INITIAL_MAGIC = 0xFCFB6D1BA7725C30
-_SIMPLE_CACHE_EOF_MAGIC = 0xF4FA6F45970D41D8
-
-
-def get_gfn_cache_base_dir(flatpak_id):
-    """Return the CEF cache base directory for the GFN Flatpak."""
-    candidates = [
-        f"~/.var/app/{flatpak_id}/.local/state/NVIDIA/GeForceNOW/CefCache/Default",
-        f"~/.var/app/{flatpak_id}/config/GeForceNOW/CefCache/Default",
-    ]
-    for path in candidates:
-        expanded = os.path.expanduser(path)
-        if os.path.exists(expanded):
-            return expanded
-    return None
-
-
 def _detect_image_format(data):
     """Detect the image format from magic bytes. Return the extension or None."""
     if not data or len(data) < 12:
@@ -800,293 +819,126 @@ def _detect_image_format(data):
     return None
 
 
-def _parse_simple_cache_entry(filepath):
+def _strip_query(url):
+    return url.split("?", 1)[0].split("#", 1)[0]
+
+
+def _extract_images_from_cache(http_cache_dir):
     """
-    Parse a Chromium Simple Cache entry file.
-    Returns (url_key, body_bytes) or (None, None).
-
-    Simple Cache format (file _0):
-      SimpleFileHeader(20) | Key(key_length) | Stream1=body | Stream0=headers | ... | EOF(s)
-    """
-    try:
-        with open(filepath, 'rb') as f:
-            data = f.read()
-
-        if len(data) < 24:
-            return None, None
-
-        # Parse SimpleFileHeader : magic(8) + version(4) + key_length(4) + key_hash(4)
-        magic = struct.unpack('<Q', data[:8])[0]
-        if magic != _SIMPLE_CACHE_INITIAL_MAGIC:
-            return None, None
-
-        _version, key_length, _key_hash = struct.unpack('<III', data[8:20])
-
-        if key_length == 0 or key_length > 8192:
-            return None, None
-
-        key_end = 20 + key_length
-        if key_end >= len(data):
-            return None, None
-
-        url_key = data[20:key_end].decode('utf-8', errors='ignore')
-
-        # The body (stream 1) starts right after the key
-        body_start = key_end
-        body_data = None
-
-        # Read the SimpleFileEOF (the last 20 bytes of the file)
-        # In Chromium's Simple Cache format, file_0 has ONE EOF for
-        # stream 0 (HTTP headers). Stream 1 (body) is computed from it.
-        # Layout: [Header:20][Key][Stream1=body][Stream0=headers][SHA256?][EOF:20]
-        if len(data) >= key_end + 20:
-            eof_offset = len(data) - 20
-            eof_magic = struct.unpack('<Q', data[eof_offset:eof_offset + 8])[0]
-            if eof_magic == _SIMPLE_CACHE_EOF_MAGIC:
-                eof_flags = struct.unpack('<I', data[eof_offset + 8:eof_offset + 12])[0]
-                stream0_size = struct.unpack('<I', data[eof_offset + 16:eof_offset + 20])[0]
-                sha256_size = 32 if (eof_flags & 2) else 0
-                # stream1_size = total - header - key - stream0 - sha256 - eof
-                stream1_size = len(data) - 20 - key_length - stream0_size - sha256_size - 20
-                if 0 < stream1_size <= (len(data) - body_start):
-                    body_data = data[body_start:body_start + stream1_size]
-
-        # Fallback: detect by magic bytes if EOF parsing fails
-        if body_data is None and body_start < len(data):
-            remaining = data[body_start:]
-            if _detect_image_format(remaining):
-                eof_marker = struct.pack('<Q', _SIMPLE_CACHE_EOF_MAGIC)
-                eof_pos = remaining.rfind(eof_marker)
-                if eof_pos > 0:
-                    body_data = remaining[:eof_pos]
-                else:
-                    body_data = remaining
-
-        return url_key, body_data
-
-    except Exception:
-        return None, None
-
-
-def _extract_images_from_cache(cache_base_dir):
-    """
-    Extract images from GFN's Chromium cache (HTTP cache + CacheStorage).
-    Returns a dict: { url: image_bytes }
+    Carve images from gfn-electron's HTTP cache (<userData>/Cache/Cache_Data).
+    Returns { url: image_bytes }, indexed both with and without the query string.
     """
     images = {}
-
-    scan_dirs = []
-    # HTTP cache (images are most likely cached here)
-    http_cache = os.path.join(cache_base_dir, "Cache", "Cache_Data")
-    if os.path.exists(http_cache):
-        scan_dirs.append(http_cache)
-    # Service Worker CacheStorage
-    cs_dir = os.path.join(cache_base_dir, "Service Worker", "CacheStorage")
-    if os.path.exists(cs_dir):
-        scan_dirs.append(cs_dir)
-
-    skip_filenames = {'index', 'index-dir', '00index', 'the-real-index'}
-
-    for scan_dir in scan_dirs:
-        for root, _, files in os.walk(scan_dir):
-            for filename in files:
-                if filename in skip_filenames:
-                    continue
-                filepath = os.path.join(root, filename)
-                try:
-                    fsize = os.path.getsize(filepath)
-                    # Skip files that are too small (<1 KB) or too large (>10 MB)
-                    if fsize < 1024 or fsize > 10 * 1024 * 1024:
-                        continue
-                except OSError:
-                    continue
-
-                url_key, body_data = _parse_simple_cache_entry(filepath)
-                if url_key and body_data and _detect_image_format(body_data):
-                    images[url_key] = body_data
-
+    if not http_cache_dir or not os.path.isdir(http_cache_dir):
+        return images
+    for filename in os.listdir(http_cache_dir):
+        if not filename.endswith("_0"):
+            continue
+        filepath = os.path.join(http_cache_dir, filename)
+        try:
+            fsize = os.path.getsize(filepath)
+        except OSError:
+            continue
+        # Skip files that are too small (<1 KB) or too large (>10 MB)
+        if fsize < 1024 or fsize > 10 * 1024 * 1024:
+            continue
+        key, body = parse_simple_cache_file(filepath)
+        if not key or not body or not _detect_image_format(body):
+            continue
+        url = normalize_cache_key(key)
+        images[url] = body
+        images.setdefault(_strip_query(url), body)
     return images
 
 
-def fetch_native_artworks(user_dir, created_entries, appid_map, all_games, flatpak_id):
+# Steam grid file name suffix -> GFN image types to try, in order.
+# "" is the horizontal capsule, "p" the portrait capsule.
+_ARTWORK_SLOTS = [
+    ("", ["TV_BANNER", "HERO_IMAGE"]),
+    ("p", ["BOX_ART", "KEY_ART", "TV_BANNER"]),
+    ("_hero", ["HERO_IMAGE", "MARQUEE_HERO_IMAGE", "TV_BANNER"]),
+    ("_logo", ["GAME_LOGO"]),
+]
+
+
+def _existing_artwork(grid_dir, basename):
+    for ext in ('.png', '.jpg', '.jpeg', '.webp'):
+        if os.path.exists(os.path.join(grid_dir, basename + ext)):
+            return True
+    return False
+
+
+def _download_image(url):
+    import urllib.request
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "gfn-sync"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = resp.read(10 * 1024 * 1024 + 1)
+        return data if _detect_image_format(data) and len(data) >= 100 else None
+    except Exception:
+        return None
+
+
+def fetch_native_artworks(user_dir, created_entries, appid_map, all_games, userdata_dir):
     """
     Fetch artwork using native GFN sources (no API key).
 
     Two-tier strategy:
-      Tier 1: carve images from the local Chromium cache (fully offline)
-      Tier 2: download from the NVIDIA CDN using the URLs already extracted (online, free)
+      Tier 1: carve images from gfn-electron's local HTTP cache (fully offline)
+      Tier 2: download from the NVIDIA CDN using the URLs in the library data
 
-    Returns (total_image_count, set_of_games_without_artwork).
+    created_entries: [(app_name, index_key, cms_id), ...]
+    appid_map: { cms_id: unsigned appid }
+    Returns (total_image_count, set_of_titles_without_artwork).
     """
     grid_dir = get_grid_dir(user_dir)
     total_count = 0
-    total_games = len(created_entries)
-    missing_art_games = set()
-    no_url_count = 0
+    missing = set()
 
-    # ── Tier 1: build an in-memory cache of local images ──
-    cache_base = get_gfn_cache_base_dir(flatpak_id)
-    local_images = {}
-    if cache_base:
-        print("  [*] Scanning the local cache for images...", flush=True)
-        local_images = _extract_images_from_cache(cache_base)
-        if local_images:
-            print(f"  [✓] {len(local_images)} images found in the local cache")
-        else:
-            print("  [~] No images in the local cache, falling back to the NVIDIA CDN")
+    http_cache = (os.path.join(userdata_dir, gfn_config.HTTP_CACHE_SUBDIR)
+                  if userdata_dir else None)
+    print("  [*] Scanning the local cache for images...", flush=True)
+    local_images = _extract_images_from_cache(http_cache)
+    print(f"  [✓] {len(local_images)} cached image URL(s) found")
 
-    for i, (app_name, _) in enumerate(created_entries, 1):
-        appid = appid_map.get(app_name)
-        if not appid:
+    downloads = {}
+    total = len(created_entries)
+    for i, (app_name, _idx, cms_id) in enumerate(created_entries, 1):
+        appid = appid_map.get(cms_id)
+        info = all_games.get(cms_id)
+        if not appid or not info:
+            missing.add(app_name)
             continue
-
-        appid_unsigned = appid & 0xFFFFFFFF
-
-        # Find the game's info
-        game_info = None
-        for _gid, info in all_games.items():
-            if info["title"] == app_name:
-                game_info = info
-                break
-
-        if not game_info:
-            missing_art_games.add(app_name)
-            continue
-
-        images_urls = game_info.get("images", {})
+        images = info.get("images", {})
+        print(f"  [{i}/{total}] {app_name}...", end="", flush=True)
         count = 0
-
-        # Build the list of artwork to fetch
-        # Each item: (url, basename_without_ext)
-        artwork_tasks = []
-
-        hero_url = images_urls.get("hero")
-        banner_url = images_urls.get("banner")
-
-        if hero_url:
-            artwork_tasks.append((hero_url, f"{appid_unsigned}_hero"))
-            artwork_tasks.append((hero_url, f"{appid_unsigned}"))
-
-        if banner_url:
-            artwork_tasks.append((banner_url, f"{appid_unsigned}p"))
-
-        # Extra types, if present in the cached data
-        for img_key, basename_suffix in [
-            ("boxArt", f"{appid_unsigned}p"),
-            ("keyArt", f"{appid_unsigned}p"),
-            ("logo", f"{appid_unsigned}_logo"),
-            ("tile", f"{appid_unsigned}"),
-            ("icon", f"{appid_unsigned}_icon"),
-        ]:
-            url = images_urls.get(img_key)
-            if url:
-                artwork_tasks.append((url, basename_suffix))
-
-        if not artwork_tasks:
-            missing_art_games.add(app_name)
-            no_url_count += 1
-            continue
-
-        print(f"  [{i}/{total_games}] {app_name}...", end="", flush=True)
-
-        # Per-game download cache so the same URL is not fetched twice
-        download_cache = {}
-        seen_basenames = set()
-
-        for url, basename in artwork_tasks:
-            # De-duplicate basenames (e.g. boxArt and banner -> same portrait file)
-            if basename in seen_basenames:
+        for suffix, types in _ARTWORK_SLOTS:
+            basename = f"{appid}{suffix}"
+            if _existing_artwork(grid_dir, basename):
+                count += 1
                 continue
-            seen_basenames.add(basename)
-
-            # Check whether a file already exists (with any extension)
-            already_exists = False
-            for ext in ('.png', '.jpg', '.jpeg', '.webp'):
-                if os.path.exists(os.path.join(grid_dir, basename + ext)):
-                    already_exists = True
-                    count += 1
-                    break
-
-            if already_exists:
-                continue
-
-            saved = False
-
-            # Tier 1: local cache
-            if not saved and url in local_images:
-                img_data = local_images[url]
-                ext = _detect_image_format(img_data) or '.jpg'
-                dest = os.path.join(grid_dir, basename + ext)
-                try:
-                    with open(dest, 'wb') as f:
-                        f.write(img_data)
-                    saved = True
-                    count += 1
-                except Exception:
-                    pass
-
-            # Tier 2: download from the NVIDIA CDN
-            if not saved and url:
-                # Reuse an earlier download of the same URL
-                if url in download_cache:
-                    img_data = download_cache[url]
-                    ext = _detect_image_format(img_data) or '.jpg'
-                    dest = os.path.join(grid_dir, basename + ext)
+            for img_type in types:
+                url = images.get(img_type)
+                if not url:
+                    continue
+                data = local_images.get(url) or local_images.get(_strip_query(url))
+                if data is None:
+                    if url not in downloads:
+                        downloads[url] = _download_image(url)
+                    data = downloads[url]
+                if data:
+                    ext = _detect_image_format(data)
                     try:
-                        with open(dest, 'wb') as f:
-                            f.write(img_data)
-                        saved = True
+                        with open(os.path.join(grid_dir, basename + ext), "wb") as f:
+                            f.write(data)
                         count += 1
-                    except Exception:
-                        pass
-                else:
-                    # Infer the extension from the URL
-                    url_path = url.lower().split('?')[0]
-                    if url_path.endswith('.png'):
-                        ext = '.png'
-                    elif url_path.endswith('.webp'):
-                        ext = '.webp'
-                    else:
-                        ext = '.jpg'
-
-                    dest = os.path.join(grid_dir, basename + ext)
-                    if download_file(url, dest):
-                        try:
-                            with open(dest, 'rb') as f:
-                                img_data = f.read()
-
-                            # Validate that the file is a real image
-                            detected_ext = _detect_image_format(img_data)
-                            if not detected_ext or len(img_data) < 100:
-                                # Empty, corrupt, or not an image
-                                os.remove(dest)
-                                continue
-
-                            download_cache[url] = img_data
-
-                            # Fix the extension if the real format differs
-                            if detected_ext != ext:
-                                new_dest = os.path.join(grid_dir, basename + detected_ext)
-                                os.rename(dest, new_dest)
-                        except Exception:
-                            # Clean up on error
-                            if os.path.exists(dest):
-                                try:
-                                    os.remove(dest)
-                                except OSError:
-                                    pass
-                            continue
-                        saved = True
-                        count += 1
-
-        if count > 0:
+                    except OSError:
+                        continue
+                    break
+        if count:
             total_count += count
             print(f" ✓ ({count} images)")
         else:
-            missing_art_games.add(app_name)
-            print(" ✗ (download failed)")
-
-    if no_url_count > 0:
-        print(f"  [~] {no_url_count} game(s) without image URLs in the GFN cache")
-
-    return total_count, missing_art_games
+            missing.add(app_name)
+            print(" ✗ (no artwork found)")
+    return total_count, missing

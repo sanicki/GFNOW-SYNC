@@ -17,12 +17,22 @@ Requires gfn_common.py in the same directory.
 import subprocess
 import sys
 
+import gfn_config
 from gfn_common import (
-    detect_gfn_backend,
     gui_info,
     gui_error,
     gui_yesno,
 )
+
+
+def udev_already_granted(flatpak_id):
+    """True if the Flatpak already has read access to /run/udev."""
+    try:
+        out = subprocess.run(["flatpak", "info", "--show-permissions", flatpak_id],
+                             capture_output=True, text=True, timeout=20).stdout
+    except Exception:
+        return False
+    return "/run/udev" in out
 
 
 def apply_udev_permission(flatpak_id):
@@ -44,15 +54,21 @@ def main():
     print("╚══════════════════════════════════════════════════╝\n")
 
     # Backend detection
-    flatpak_id, _, backend_name = detect_gfn_backend()
+    flatpak_id, _userdata = gfn_config.detect_backend()
     if not flatpak_id:
-        gui_error("No backend found",
-                  "No GeForce NOW application detected.\n"
-                  "Install the official NVIDIA client or gfn-electron via Flatpak.")
+        gui_error("gfn-electron not found",
+                  "The GeForce NOW Electron Flatpak is not installed.\n"
+                  f"Install it with: flatpak install flathub {gfn_config.FLATPAK_APP_IDS[0]}")
         sys.exit(1)
 
-    print(f"[✓] Backend detected: {backend_name}")
-    print(f"    Flatpak: {flatpak_id}\n")
+    print(f"[✓] gfn-electron Flatpak: {flatpak_id}\n")
+
+    if udev_already_granted(flatpak_id):
+        print("[✓] This Flatpak already has read access to /run/udev.")
+        if not gui_yesno("Already granted",
+                         f"'{flatpak_id}' already has read access to /run/udev,\n"
+                         "so this fix is probably not needed.\n\nApply it anyway?"):
+            sys.exit(0)
 
     # Confirmation
     if not gui_yesno(

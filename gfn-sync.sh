@@ -15,9 +15,10 @@ if ! command -v python3 &>/dev/null; then
     exit 1
 fi
 
-# ── Check GeForce NOW Flatpak ──
+# ── Check the gfn-electron Flatpak (IDs come from gfn_config.py) ──
+eval "$(python3 "$SCRIPT_DIR/gfn_config.py" --shell)"
 GFN_INSTALLED=false
-for app_id in com.nvidia.geforcenow com.github.hmlendea.gfn-electron com.github.hmlendea.geforcenow-electron; do
+for app_id in $GFN_FLATPAK_APP_IDS; do
     if flatpak info "$app_id" &>/dev/null; then
         GFN_INSTALLED=true
         break
@@ -25,8 +26,8 @@ for app_id in com.nvidia.geforcenow com.github.hmlendea.gfn-electron com.github.
 done
 
 if [ "$GFN_INSTALLED" = false ]; then
-    echo "⚠️  No GeForce NOW client detected."
-    echo "   Install it via Flatpak before using GFN Sync."
+    echo "⚠️  gfn-electron (GeForce NOW) is not installed."
+    echo "   Install it with: flatpak install flathub ${GFN_FLATPAK_APP_IDS%% *}"
     echo ""
 fi
 
