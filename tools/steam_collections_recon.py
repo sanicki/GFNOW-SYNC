@@ -7,6 +7,7 @@ format Steam itself writes.
 Before running:
   1. In Steam, create a collection named  GFN Probe  and add 1-2 of your
      GeForce NOW shortcuts plus one ordinary Steam game to it.
+     Check in Steam that the GFN game really shows inside the collection.
   2. Exit Steam completely (Steam writes these files on exit).
 Then:
   python3 tools/steam_collections_recon.py [--steam-user ID]
@@ -16,7 +17,9 @@ It reads only:
   - <profile>/config/cloudstorage/*.json (collection entries are summarized;
     every other entry shows only its key, metadata and value size)
   - <profile>/config/localconfig.vdf     (only a "user-collections" value, if any)
-It lists, but never opens, Steam's htmlcache folder.
+  - <steam>/config/htmlcache/**/Local Storage/leveldb/*.ldb|*.log: only keys that
+    mention cloud-storage-namespace or user-collections are summarized, the
+    same way. Credential stores (Cookies, Login Data, ...) are never opened.
 It writes steam_collections_report.txt in the current folder. Paste that file back.
 """
 import json
@@ -26,10 +29,12 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gfn_common import (  # noqa: E402
     find_active_steam_user, get_steam_roots, parse_binary_vdf, parse_text_vdf,
     gfn_game_cms_id, sc_get, is_steam_running,
 )
+from gfn_recon import is_denied, leveldb_items  # noqa: E402
 
 REPORT_NAME = "steam_collections_report.txt"
 PROBE_NAME = "GFN Probe"
@@ -40,6 +45,10 @@ SAMPLE = 8
 _RE_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _RE_JWT = re.compile(r"eyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*")
 _RE_OPAQUE = re.compile(r"[A-Za-z0-9+/_=-]{40,}")
+
+
+def redact_path(trail):
+    return "/".join(redact(part) for part in str(trail).split("/"))
 
 
 def redact(text):
@@ -131,12 +140,16 @@ def _safe_scalar_list(data):
 
 
 def describe_cloudstorage_file(path, form_index):
-    lines = []
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError) as e:
         return [f"    not readable as JSON: {type(e).__name__}"]
+    return describe_namespace_data(data, form_index)
+
+
+def describe_namespace_data(data, form_index):
+    lines = []
     if _is_pair_list(data):
         lines.append(f"    format: list of [key, entry] pairs, {len(data)} entries")
         prefixes = {}
@@ -166,6 +179,75 @@ def describe_cloudstorage_file(path, form_index):
         lines.append(f"    format: object with keys {[redact(k) for k in list(data)[:30]]} (values not shown)")
     else:
         lines.append(f"    format: {type(data).__name__} (not shown)")
+    return lines
+
+
+LS_MARKERS = ("cloud-storage-namespace", "user-collections")
+
+
+def _ls_text(raw):
+    """Chromium Local Storage strings: 0x00 + UTF-16LE, or 0x01 + Latin-1."""
+    if raw[:1] == b"\x00":
+        return raw[1:].decode("utf-16-le", "replace")
+    if raw[:1] == b"\x01":
+        return raw[1:].decode("latin-1")
+    return raw.decode("latin-1")
+
+
+def _ls_key_text(key):
+    """Key layout: '_' + origin + 0x00 + string (0x01 + latin-1 or 0x00 + UTF-16)."""
+    origin, sep, rest = key.partition(b"\x00")
+    return origin.decode("latin-1") + ("|" + _ls_text(rest) if sep else "")
+
+
+def find_localstorage_dirs(roots):
+    found = []
+    for root in roots:
+        hc = os.path.join(root, "config", "htmlcache")
+        for dirpath, dirnames, _files in os.walk(hc):
+            dirnames[:] = [d for d in dirnames if not is_denied(d)]
+            if (os.path.basename(dirpath) == "leveldb"
+                    and os.path.basename(os.path.dirname(dirpath)) == "Local Storage"):
+                found.append(dirpath)
+    return found
+
+
+def scan_htmlcache(roots, form_index):
+    lines = []
+    dirs = find_localstorage_dirs(roots)
+    if not dirs:
+        return ["  no Local Storage leveldb folder found"]
+    for d in dirs:
+        lines.append(f"  folder: {redact_path(os.path.relpath(d, os.path.dirname(os.path.dirname(d))))}")
+        files = sorted((f for f in os.listdir(d) if re.fullmatch(r"\d+\.(ldb|log)", f)),
+                       key=lambda f: os.path.getmtime(os.path.join(d, f)))
+        total = 0
+        for name in files:
+            if is_denied(name):
+                continue
+            path = os.path.join(d, name)
+            try:
+                with open(path, "rb") as f:
+                    items = leveldb_items(path, f.read()) or []
+            except (OSError, ValueError) as e:
+                lines.append(f"  {name}: unreadable ({type(e).__name__})")
+                continue
+            total += len(items)
+            for key, val in items:
+                ktext = _ls_key_text(key)
+                if not any(m in ktext for m in LS_MARKERS):
+                    continue
+                st = os.stat(path)
+                lines.append(f"  {name} ({time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(st.st_mtime))}): "
+                             f"key {redact(ktext)!r}, value {len(val)} bytes")
+                text = _ls_text(val)
+                try:
+                    data = json.loads(text)
+                except ValueError:
+                    lines.append("    value is not JSON")
+                    continue
+                lines.extend(describe_namespace_data(data, form_index))
+        lines.append(f"  {len(files)} file(s), {total} record(s) read in total")
     return lines
 
 
@@ -239,22 +321,27 @@ def build_report(override=None):
     elif not found:
         w("  no user-collections key")
     for trail, value in found or []:
-        w(f"  at {redact(trail)}: {type(value).__name__}, {len(str(value))} chars")
+        w(f"  at {redact_path(trail)}: {type(value).__name__}, {len(str(value))} chars")
         if isinstance(value, str):
             try:
-                cols = json.loads(value)
+                cols = json.loads(re.sub(r"\\(.)", r"\1", value))   # VDF escapes quotes
             except ValueError:
                 cols = None
+                w("    value is not JSON")
             if isinstance(cols, dict):
+                w(f"    JSON object with {len(cols)} key(s)")
                 for cid, col in list(cols.items())[:20]:
                     w(f"    collection key {redact(cid)!r}")
-                    out.extend(describe_collection(json.dumps(col), form_index))
+                    if isinstance(col, dict):
+                        out.extend(describe_collection(json.dumps(col), form_index))
+                    else:
+                        w(f"      {type(col).__name__}: {redact(json.dumps(col))[:200]}")
+            elif cols is not None:
+                w(f"    JSON {type(cols).__name__}")
 
-    w("\n== 4. other places (listed only, never opened) ==")
-    for root in get_steam_roots():
-        hc = os.path.join(root, "config", "htmlcache")
-        if os.path.isdir(hc):
-            w(f"  htmlcache present ({len(os.listdir(hc))} entries)")
+    w("\n== 4. htmlcache Local Storage (collection keys only) ==")
+    out.extend(scan_htmlcache(get_steam_roots(), form_index))
+
     return "\n".join(out)
 
 

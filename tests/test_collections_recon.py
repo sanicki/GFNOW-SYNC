@@ -82,3 +82,67 @@ def test_main_writes_report(profile, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert R.main([]) == 0
     assert "GFN Probe" in (tmp_path / R.REPORT_NAME).read_text()
+
+
+def _varint(n):
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        out.append(b | (0x80 if n else 0))
+        if not n:
+            return bytes(out)
+
+
+def leveldb_log(puts):
+    """A one-block LevelDB log with one write batch of Put records."""
+    batch = bytearray(b"\0" * 8) + len(puts).to_bytes(4, "little")
+    for k, v in puts:
+        batch += b"\x01" + _varint(len(k)) + k + _varint(len(v)) + v
+    return b"\0\0\0\0" + len(batch).to_bytes(2, "little") + b"\x01" + bytes(batch)
+
+
+def ls_key(name):
+    return b"_https://steamloopback.host\x00\x01" + name.encode()
+
+
+@pytest.fixture()
+def htmlcache(profile, tmp_path):
+    hc = tmp_path / ".local/share/Steam/config/htmlcache"
+    ls = hc / "Local Storage/leveldb"
+    ls.mkdir(parents=True)
+    col = {"id": "uc-X", "name": "GFN Probe", "added": [GFN_UNSIGNED, 503560], "removed": []}
+    ns = [["user-collections.uc-X", {"key": "user-collections.uc-X", "timestamp": 2,
+                                     "value": json.dumps(col), "version": "9"}]]
+    (ls / "000003.log").write_bytes(leveldb_log([
+        (ls_key("U42-cloud-storage-namespace-1"), b"\x01" + json.dumps(ns).encode("latin-1")),
+        (ls_key("U42-other"), b"\x01" + SECRET.encode()),
+    ]))
+    # a denied store with a matching key must never be read
+    ck = hc / "Cookies"
+    ck.mkdir()
+    (ck / "000001.log").write_bytes(leveldb_log([(ls_key("user-collections.leak"), b"\x01" + SECRET.encode())]))
+    nested = ck / "Local Storage/leveldb"
+    nested.mkdir(parents=True)
+    (nested / "000001.log").write_bytes(leveldb_log([(ls_key("user-collections.leak"), b"\x01x")]))
+    return ls
+
+
+def test_htmlcache_collection_keys_are_summarized(htmlcache):
+    rep = R.build_report()
+    part = rep.split("== 4.")[1]
+    assert "U42-cloud-storage-namespace-1" in part
+    assert f"{GFN_UNSIGNED} = unsigned appid of \"Baldur's Gate 3\"" in part
+    assert "2 record(s) read in total" in part
+    assert SECRET not in rep and "leak" not in rep
+
+
+def test_localconfig_escaped_json_is_decoded(profile):
+    value = json.dumps({"uc-Y": {"id": "uc-Y", "name": "Old", "added": [GFN_UNSIGNED], "removed": []}})
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    (profile / "localconfig.vdf").write_text(
+        '"UserLocalConfigStore"\n{\n\t"WebStorage"\n\t{\n\t\t"user-collections"\t\t"' + escaped + '"\n\t}\n}\n')
+    rep = R.build_report()
+    assert "at UserLocalConfigStore/WebStorage/user-collections" in rep
+    assert "JSON object with 1 key(s)" in rep
+    assert "name: 'Old'" in rep

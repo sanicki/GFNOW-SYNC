@@ -282,8 +282,9 @@ python3 tools/steam_collections_recon.py   # writes ./steam_collections_report.t
 ```
 
 It only reads. For `config/cloudstorage/*.json` it prints collection entries (name, id, members) and, for every other
-entry, just the key, metadata and value size. From `localconfig.vdf` it reads only a `user-collections` value, and it
-never opens `htmlcache`. `steam_collections_report.txt` is git-ignored.
+entry, just the key, metadata and value size. From `localconfig.vdf` it reads only a `user-collections` value. In
+`htmlcache` it reads only the `Local Storage/leveldb` files and summarizes only keys about collections; credential
+stores such as Cookies are never opened. `steam_collections_report.txt` is git-ignored.
 
 ---
 
