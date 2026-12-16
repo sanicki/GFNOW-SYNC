@@ -1,0 +1,272 @@
+{
+ "_source": "Recon report from a real gfn-electron 3.1.1 install (aarch64), section 5. Game objects are verbatim as printed (already redacted: two long shortName values show as <redacted-opaque>). The response wrapper around them is NOT from the report; it is a stand-in, since the extractor does not depend on it.",
+ "games": [
+  {
+   "id": "d32c9410-62cb-45cf-9c53-740bb92d4a2d",
+   "images": {
+    "TV_BANNER": "https://img.nvidiagrid.net/apps/d32c9410-62cb-45cf-9c53-740bb92d4a2d/ZZ/TV_BANNER_01_c97305c9-ef95-4779-8acb-dd55283d55c5.jpg",
+    "HERO_IMAGE": "https://img.nvidiagrid.net/apps/d32c9410-62cb-45cf-9c53-740bb92d4a2d/ZZ/HERO_IMAGE_01_036bef9c-1684-4b04-9270-48df8660f574.jpg"
+   },
+   "title": "Diablo® IV",
+   "itemMetadata": {
+    "campaignIds": []
+   },
+   "variants": [
+    {
+     "id": "102348311",
+     "shortName": "",
+     "appStore": "BATTLENET",
+     "supportedControls": [
+      "KEYBOARD",
+      "MOUSE",
+      "GAMEPAD"
+     ],
+     "minimumSizeInBytes": null,
+     "gfn": {
+      "library": {
+       "status": "PLATFORM_SYNC",
+       "selected": true,
+       "playStatus": "PLAYABLE",
+       "installed": null,
+       "subscription": "NONE"
+      },
+      "status": "AVAILABLE",
+      "stateDetails": null
+     }
+    },
+    {
+     "id": "102670811",
+     "shortName": "",
+     "appStore": "STEAM",
+     "supportedControls": [
+      "KEYBOARD",
+      "MOUSE",
+      "GAMEPAD"
+     ],
+     "minimumSizeInBytes": null,
+     "gfn": {
+      "library": {
+       "status": "NOT_OWNED",
+       "selected": false,
+       "playStatus": "UNKNOWN",
+       "installed": null,
+       "subscription": null
+      },
+      "status": "AVAILABLE",
+      "stateDetails": null
+     }
+    }
+   ],
+   "gfn": {
+    "playabilityState": "PLAYABLE",
+    "minimumMembershipTierLabel": null,
+    "catalogSkuStrings": {
+     "SKU_BASED_TAG": null
+    },
+    "playType": "READY_TO_PLAY"
+   }
+  },
+  {
+   "id": "5d22dab9-10f2-4d05-adf4-bb717cb19e31",
+   "images": {
+    "TV_BANNER": "https://img.nvidiagrid.net/apps/5d22dab9-10f2-4d05-adf4-bb717cb19e31/ZZ/TV_BANNER_01_a5eb43e1-f94a-4191-8994-2579337256dd.jpg",
+    "HERO_IMAGE": "https://img.nvidiagrid.net/apps/5d22dab9-10f2-4d05-adf4-bb717cb19e31/ZZ/HERO_IMAGE_01_0d9b1f25-3ac0-4903-8ce5-594560b37e37.jpg"
+   },
+   "title": "The Elder Scrolls V: Skyrim Special Edition",
+   "itemMetadata": {
+    "campaignIds": []
+   },
+   "variants": [
+    {
+     "id": "102332511",
+     "shortName": "<redacted-opaque>",
+     "appStore": "EPIC",
+     "supportedControls": [
+      "MOUSE",
+      "KEYBOARD",
+      "GAMEPAD_PARTIAL"
+     ],
+     "minimumSizeInBytes": null,
+     "gfn": {
+      "library": {
+       "status": "NOT_OWNED",
+       "selected": false,
+       "playStatus": "UNKNOWN",
+       "installed": null,
+       "subscription": null
+      },
+      "status": "AVAILABLE",
+      "stateDetails": null
+     }
+    },
+    {
+     "id": "107833063",
+     "shortName": "",
+     "appStore": "GOG",
+     "supportedControls": [
+      "MOUSE",
+      "KEYBOARD",
+      "GAMEPAD_PARTIAL"
+     ],
+     "minimumSizeInBytes": null,
+     "gfn": {
+      "library": {
+       "status": "NOT_OWNED",
+       "selected": false,
+       "playStatus": "UNKNOWN",
+       "installed": null,
+       "subscription": null
+      },
+      "status": "AVAILABLE",
+      "stateDetails": null
+     }
+    },
+    {
+     "id": "102332611",
+     "shortName": "<redacted-opaque>",
+     "appStore": "STEAM",
+     "supportedControls": [
+      "MOUSE",
+      "KEYBOARD",
+      "GAMEPAD_PARTIAL"
+     ],
+     "minimumSizeInBytes": null,
+     "gfn": {
+      "library": {
+       "status": "PLATFORM_SYNC",
+       "selected": true,
+       "playStatus": "PLAYABLE",
+       "installed": null,
+       "subscription": "NONE"
+      },
+      "status": "AVAILABLE",
+      "stateDetails": null
+     }
+    },
+    {
+     "id": "102335911",
+     "shortName": "",
+     "appStore": "XBOX",
+     "supportedControls": [
+      "MOUSE",
+      "KEYBOARD",
+      "GAMEPAD_PARTIAL"
+     ],
+     "minimumSizeInBytes": null,
+     "gfn": {
+      "library": {
+       "status": "NOT_OWNED",
+       "selected": false,
+       "playStatus": "UNKNOWN",
+       "installed": null,
+       "subscription": null
+      },
+      "status": "AVAILABLE",
+      "stateDetails": null
+     }
+    }
+   ],
+   "gfn": {
+    "playabilityState": "PLAYABLE",
+    "minimumMembershipTierLabel": null,
+    "catalogSkuStrings": {
+     "SKU_BASED_TAG": null
+    },
+    "playType": "READY_TO_PLAY"
+   }
+  },
+  {
+   "id": "095ad0c3-2167-45f1-aa80-1eceacbdeebb",
+   "images": {
+    "TV_BANNER": "https://img.nvidiagrid.net/apps/095ad0c3-2167-45f1-aa80-1eceacbdeebb/ZZ/TV_BANNER_01_a81c5653-1d0c-44fc-a6ea-3a3a290d4036.jpg",
+    "HERO_IMAGE": "https://img.nvidiagrid.net/apps/095ad0c3-2167-45f1-aa80-1eceacbdeebb/ZZ/HERO_IMAGE_01_c22155c5-0be1-4136-bc8a-d0697b7aa47d.jpg"
+   },
+   "title": "Baldur's Gate 3",
+   "itemMetadata": {
+    "campaignIds": []
+   },
+   "variants": [
+    {
+     "id": "107613919",
+     "shortName": "",
+     "appStore": "GOG",
+     "supportedControls": [
+      "KEYBOARD",
+      "MOUSE",
+      "GAMEPAD",
+      "DUALSHOCK4_GAMEPAD",
+      "DUALSENSE_GAMEPAD"
+     ],
+     "minimumSizeInBytes": null,
+     "gfn": {
+      "library": {
+       "status": "NOT_OWNED",
+       "selected": false,
+       "playStatus": "UNKNOWN",
+       "installed": null,
+       "subscription": null
+      },
+      "status": "AVAILABLE",
+      "stateDetails": null
+     }
+    },
+    {
+     "id": "100358911",
+     "shortName": "",
+     "appStore": "STEAM",
+     "supportedControls": [
+      "KEYBOARD",
+      "MOUSE",
+      "GAMEPAD",
+      "DUALSHOCK4_GAMEPAD",
+      "DUALSENSE_GAMEPAD"
+     ],
+     "minimumSizeInBytes": null,
+     "gfn": {
+      "library": {
+       "status": "PLATFORM_SYNC",
+       "selected": true,
+       "playStatus": "PLAYABLE",
+       "installed": null,
+       "subscription": "NONE"
+      },
+      "status": "AVAILABLE",
+      "stateDetails": null
+     }
+    },
+    {
+     "id": "109252688",
+     "shortName": "",
+     "appStore": "XBOX",
+     "supportedControls": [
+      "KEYBOARD",
+      "MOUSE",
+      "GAMEPAD",
+      "DUALSHOCK4_GAMEPAD",
+      "DUALSENSE_GAMEPAD"
+     ],
+     "minimumSizeInBytes": null,
+     "gfn": {
+      "library": {
+       "status": "NOT_OWNED",
+       "selected": false,
+       "playStatus": "UNKNOWN",
+       "installed": null,
+       "subscription": null
+      },
+      "status": "AVAILABLE",
+      "stateDetails": null
+     }
+    }
+   ],
+   "gfn": {
+    "playabilityState": "PLAYABLE",
+    "minimumMembershipTierLabel": null,
+    "catalogSkuStrings": {
+     "SKU_BASED_TAG": null
+    },
+    "playType": "READY_TO_PLAY"
+   }
+  }
+ ]
+}
