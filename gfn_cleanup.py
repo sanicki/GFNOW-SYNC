@@ -22,6 +22,7 @@ from gfn_common import (
     parse_binary_vdf,
     write_binary_vdf,
     backup_file,
+    delete_artworks,
     gfn_game_cms_id,
     sc_get,
     gui_info,
@@ -47,21 +48,6 @@ def find_gfn_shortcuts(shortcuts):
         app_name = sc_get(shortcut, "AppName", f"Unknown ({idx})")
         found.append((idx, app_name, sc_get(shortcut, "appid", 0) or 0, cms_id))
     return found
-
-
-def delete_artworks(grid_dir, appid):
-    """Delete the artwork files belonging to an appid."""
-    if not appid:
-        return 0
-    appid_unsigned = appid & 0xFFFFFFFF
-    deleted = 0
-    for suffix in ("", "_hero", "_logo", "_icon", "p"):
-        for ext in (".png", ".jpg", ".jpeg", ".webp"):
-            filepath = os.path.join(grid_dir, f"{appid_unsigned}{suffix}{ext}")
-            if os.path.exists(filepath):
-                os.remove(filepath)
-                deleted += 1
-    return deleted
 
 
 def remove_shortcuts(shortcuts, keys):
@@ -111,7 +97,7 @@ def process_user_dir(user_dir):
             gui_error("Steam is still running", "Close Steam and try again. Nothing was changed.")
             return 0
 
-    backup_path = backup_file(shortcuts_file)
+    backup_path = backup_file(shortcuts_file, kind="cleanup")
     print(f"  [*] Backup: {backup_path}")
 
     grid_dir = get_grid_dir(user_dir)

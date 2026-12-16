@@ -487,19 +487,89 @@ def generate_shortcut_appid(exe, app_name):
     return _to_signed32(unsigned_id)
 
 
-def backup_file(filepath):
+BACKUP_KINDS = ("sync", "cleanup", "undo")
+_BACKUP_RE = re.compile(r"\.gfnsync-(sync|cleanup|undo)-(\d{8}-\d{6})(?:-(\d+))?\.bak$")
+
+
+def backup_file(filepath, kind="sync"):
     """
-    Create a timestamped backup copy of a file and return its path.
-    Each run gets its own backup, so the pre-sync state is never overwritten.
+    Create a timestamped backup copy of a file and return its path:
+    <file>.gfnsync-<kind>-<YYYYmmdd-HHMMSS>.bak, where kind says which action
+    made it (sync, cleanup or undo). A backup is never overwritten.
     """
+    if kind not in BACKUP_KINDS:
+        raise ValueError(f"unknown backup kind: {kind}")
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    backup_path = f"{filepath}.gfnsync-{stamp}.bak"
+    backup_path = f"{filepath}.gfnsync-{kind}-{stamp}.bak"
     n = 1
     while os.path.exists(backup_path):
-        backup_path = f"{filepath}.gfnsync-{stamp}-{n}.bak"
+        backup_path = f"{filepath}.gfnsync-{kind}-{stamp}-{n}.bak"
         n += 1
     shutil.copyfile(filepath, backup_path)
     return backup_path
+
+
+def list_backups(filepath):
+    """GFN Sync backups of `filepath`, newest first: [(path, kind, stamp)]."""
+    folder, base = os.path.split(filepath)
+    found = []
+    try:
+        names = os.listdir(folder or ".")
+    except OSError:
+        return []
+    for name in names:
+        if not name.startswith(base + ".gfnsync-"):
+            continue
+        m = _BACKUP_RE.search(name)
+        if m:
+            found.append((int(m.group(3) or 0), m.group(2), m.group(1), os.path.join(folder, name)))
+    found.sort(key=lambda x: (x[1], x[0]), reverse=True)  # newest stamp, then suffix
+    return [(path, kind, stamp) for _n, stamp, kind, path in found]
+
+
+def delete_artworks(grid_dir, appid):
+    """Delete the grid artwork files belonging to a shortcut appid."""
+    if not appid:
+        return 0
+    appid_unsigned = appid & 0xFFFFFFFF
+    deleted = 0
+    for suffix in ("", "_hero", "_logo", "_icon", "p"):
+        for ext in (".png", ".jpg", ".jpeg", ".webp"):
+            path = os.path.join(grid_dir, f"{appid_unsigned}{suffix}{ext}")
+            if os.path.exists(path):
+                os.remove(path)
+                deleted += 1
+    return deleted
+
+
+def _shortcut_ident(sc):
+    appid = sc_get(sc, "appid", 0) or 0
+    return ("appid", appid & 0xFFFFFFFF) if appid else ("name", str(sc_get(sc, "AppName", "")))
+
+
+def _shortcut_label(sc):
+    gfn = " [GeForce NOW]" if has_gfn_tag(sc) else ""
+    return f"{sc_get(sc, 'AppName', '?')}{gfn}"
+
+
+def diff_shortcuts(old, new):
+    """
+    Field-level diff of two shortcut lists, matched by appid (then name).
+    Returns printable lines: removed, then added, then changed with its fields.
+    """
+    old_by = {_shortcut_ident(s): s for s in old}
+    new_by = {_shortcut_ident(s): s for s in new}
+    removed = sorted(f"- removed: {_shortcut_label(old_by[k])}" for k in old_by.keys() - new_by.keys())
+    added = sorted(f"+ added:   {_shortcut_label(new_by[k])}" for k in new_by.keys() - old_by.keys())
+    changed = []
+    for key in sorted(old_by.keys() & new_by.keys(), key=str):
+        la = {k.lower(): v for k, v in old_by[key].items()}
+        lb = {k.lower(): v for k, v in new_by[key].items()}
+        fields = [f"    {k}: {la.get(k)!r} -> {lb.get(k)!r}"
+                  for k in sorted(la.keys() | lb.keys()) if la.get(k) != lb.get(k)]
+        if fields:
+            changed += [f"~ changed: {_shortcut_label(new_by[key])}"] + fields
+    return removed + added + changed
 
 
 # ──────────────────────────────────────────────

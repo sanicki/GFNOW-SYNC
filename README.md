@@ -37,7 +37,8 @@ GFN games appear as non-Steam shortcuts in your Steam library, categorized under
 - 🔁 **Idempotent** — re-running updates existing shortcuts; no duplicates
 - 🧹 **Cleanup tool** — selectively remove GFN game shortcuts and their artwork
 - 🎮 **Steam Input fix** — controller passthrough for special peripherals (Yoke, HOTAS...)
-- 🛡️ **Safe writes** — refuses to write while Steam runs, timestamped backup of `shortcuts.vdf` on every write
+- 🛡️ **Safe writes** — shows the changes and asks before writing, refuses to write while Steam runs, timestamped backup of `shortcuts.vdf` on every write
+- ↩️ **Undo** — `--undo` puts back `shortcuts.vdf` as it was before the last sync or cleanup, and removes the artwork that sync added
 - 🖥️ **GUI + Terminal** — native KDE dialogs (kdialog) with full terminal fallback
 - 📦 **Zero dependencies** — pure Python 3 stdlib, no `pip install` required
 
@@ -90,6 +91,7 @@ After installation, open the **KDE app menu** (bottom-left corner) and search fo
 |---|---|
 | 🔄 **Sync Library** | Interactive wizard to add GFN games to Steam |
 | 🧹 **Cleanup** | Remove GFN game shortcuts from Steam |
+| ↩️ **Undo** | Restore `shortcuts.vdf` from before the last sync or cleanup |
 | 🎮 **Fix Steam Input** | Enable controller passthrough (Yoke, HOTAS...) |
 
 ### From the terminal
@@ -99,6 +101,8 @@ cd ~/gfn-sync
 python3 gfn_sync_library.py --dry-run  # Preview: print the shortcut diff, write nothing
 python3 gfn_sync_library.py            # Sync (interactive wizard)
 python3 gfn_sync_library.py --all      # Sync every owned game, no wizard
+python3 gfn_sync_library.py --undo --dry-run  # Preview what an undo would change
+python3 gfn_sync_library.py --undo     # Undo the last sync or cleanup
 python3 gfn_sync_library.py --steam-user 12345678  # Use this Steam profile (userdata folder number)
 python3 gfn_cleanup.py                 # Cleanup
 python3 gfn_steam_input_fix.py         # Steam Input fix
@@ -110,8 +114,18 @@ python3 gfn_steam_input_fix.py         # Steam Input fix
 2. Reads your owned games from gfn-electron's cache
 3. Lets you filter by store (Steam, Epic, Battle.net, Ubisoft, Xbox, EA, GOG...)
 4. Lets you pick individual games
-5. Shows the shortcut changes, checks that Steam is closed, backs up and writes `shortcuts.vdf`
-6. Adds artwork, then offers to start Steam — your games are ready 🎮
+5. Shows the shortcut changes and asks before applying them (answer no and nothing is written)
+6. Checks that Steam is closed, backs up and writes `shortcuts.vdf`
+7. Adds artwork, prints the undo command, then offers to start Steam — your games are ready 🎮
+
+### Undoing a sync
+
+Every write first saves a copy next to the file: `shortcuts.vdf.gfnsync-<sync|cleanup|undo>-<date>-<time>.bak`.
+
+- `python3 gfn_sync_library.py --undo` restores the newest sync or cleanup backup. It shows the diff, asks, checks that Steam is closed, and removes artwork for the GFN shortcuts it drops. Your other shortcuts come back exactly as they were in the backup.
+- Changes made in Steam after that sync (a shortcut you added or renamed, a Pocknix launch wrapper) are reverted too, since the whole file is restored. The diff shows them before you confirm.
+- The undo saves its own `…gfnsync-undo-….bak` first; `--undo <that file>` reverts the undo. A plain `--undo` never picks an undo backup, so running it twice doesn't flip back and forth.
+- `--undo <file>` restores a specific backup. To remove only some GFN games and keep the rest, use `gfn_cleanup.py` instead.
 
 ---
 
@@ -195,7 +209,8 @@ gfn-sync/
 | *Fewer games than in GFN* | Only the games in gfn-electron's cache are found; scroll the whole Library in gfn-electron, then re-sync |
 | *"Steam not found"* | The terminal lists the Steam folders and profiles it checked. Pass your profile with `--steam-user <number>` (the folder name under `userdata/`) |
 | *"Steam is still running"* | Exit Steam completely (in Game Mode: switch to Desktop Mode and quit Steam), then retry |
-| *Shortcuts don't appear in Steam* | Restart Steam. Compare with the backup: `python3 tools/shortcuts_diff.py shortcuts.vdf.gfnsync-<time>.bak shortcuts.vdf` |
+| *Shortcuts don't appear in Steam* | Restart Steam. Compare with the backup: `python3 tools/shortcuts_diff.py shortcuts.vdf.gfnsync-sync-<date>-<time>.bak shortcuts.vdf` |
+| *Synced the wrong games* | `python3 gfn_sync_library.py --undo` (see *Undoing a sync*), or `gfn_cleanup.py` to remove a few |
 | *A game opens the GFN home page instead of the game* | The cmsId may have changed; re-sync to refresh the launch options |
 | *Launch wrappers (`... %command%`)* | Plugins such as Pocknix Control prefix shortcuts with `pocknix-game-launch %command%`; you can add `gamemoderun %command%` yourself. Re-syncing keeps any prefix ending in `%command%` and only updates what follows it |
 | *Missing game artwork* | Artwork comes from the cache or NVIDIA's CDN. You can add images manually in `~/.steam/steam/userdata/<id>/config/grid/` |
@@ -287,7 +302,8 @@ de gfn-electron (seulement les jeux que tu possèdes). Les tests automatiques pa
 
 **Installation :** `git clone https://github.com/sanicki/GFNOW-SYNC.git`, puis `git checkout claude/blissful-fermat-h063o2` et `bash install.sh`.
 Ouvre gfn-electron, parcours ta Bibliothèque, ferme-le, ferme Steam, puis lance « GFN Sync » depuis le menu KDE.
-`python3 gfn_sync_library.py --dry-run` affiche les changements sans rien écrire. L'interface de l'application est en anglais.
+`python3 gfn_sync_library.py --dry-run` affiche les changements sans rien écrire ; sans `--dry-run`, le script les affiche et demande confirmation avant d'écrire.
+`python3 gfn_sync_library.py --undo` remet `shortcuts.vdf` comme avant la dernière synchronisation ou le dernier nettoyage. L'interface de l'application est en anglais.
 
 ---
 

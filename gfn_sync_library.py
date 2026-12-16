@@ -34,6 +34,9 @@ from gfn_common import (
     write_binary_vdf,
     generate_shortcut_appid,
     backup_file,
+    list_backups,
+    delete_artworks,
+    diff_shortcuts,
     build_launch_options,
     merge_launch_options,
     gfn_game_cms_id,
@@ -189,12 +192,12 @@ def load_shortcuts(shortcuts_file):
     return vdf, None
 
 
-def write_shortcuts_file(shortcuts_file, vdf, make_backup=True):
+def write_shortcuts_file(shortcuts_file, vdf, make_backup=True, backup_kind="sync"):
     """Back up, write and verify shortcuts.vdf. Returns the backup path (or None)."""
     os.makedirs(os.path.dirname(shortcuts_file), exist_ok=True)
     backup = None
     if make_backup and os.path.exists(shortcuts_file):
-        backup = backup_file(shortcuts_file)
+        backup = backup_file(shortcuts_file, kind=backup_kind)
     data = write_binary_vdf(vdf)
     tmp = shortcuts_file + ".gfnsync-tmp"
     with open(tmp, "wb") as f:
@@ -236,6 +239,83 @@ def patch_icons(vdf, created, grid_dir, appid_map):
     return patched
 
 
+def resolve_profile(args):
+    """Find the Steam profile, printing why when it cannot. Returns (user_dir, steam3_id)."""
+    user_dir, steam3_id, notes = find_active_steam_user(args.steam_user)
+    if not user_dir:
+        print("[!] Steam profile lookup:")
+        for note in notes:
+            print(f"    - {note}")
+        gui_error("Steam not found",
+                  "No Steam user profile found (details in the terminal).\n"
+                  "If you know it, pass the userdata folder number with --steam-user.")
+        return None, None
+    print(f"[*] Steam profile: {steam3_id} ({notes[-1].split(': ', 1)[-1]})\n")
+    return user_dir, steam3_id
+
+
+def run_undo(args):
+    """Restore shortcuts.vdf from a GFN Sync backup and drop artwork it no longer needs."""
+    print("╔══════════════════════════════════════════════════╗")
+    print("║  GeForce NOW — Undo                              ║")
+    print("╚══════════════════════════════════════════════════╝\n")
+    user_dir, _steam3 = resolve_profile(args)
+    if not user_dir:
+        return 1
+    shortcuts_file = os.path.join(user_dir, "config", "shortcuts.vdf")
+    backups = [b for b in list_backups(shortcuts_file) if b[1] != "undo"]
+    if args.undo == "latest":
+        if not backups:
+            gui_error("Nothing to undo", f"No GFN Sync backups next to:\n{shortcuts_file}")
+            return 1
+        backup, kind, stamp = backups[0]
+    else:
+        backup = os.path.expanduser(args.undo)
+        if not os.path.isfile(backup):
+            gui_error("Backup not found", backup)
+            return 1
+        kind, stamp = "given", ""
+    print("[*] GFN Sync backups (newest first):")
+    for path, k, st in backups[:10]:
+        print(f"    {'->' if path == backup else '  '} {os.path.basename(path)}  ({k})")
+    print(f"\n[*] Restoring: {backup}")
+
+    current, err = load_shortcuts(shortcuts_file)
+    restored, err2 = load_shortcuts(backup)
+    if err or err2 or current is None or restored is None:
+        gui_error("Cannot read shortcuts", (err or err2 or "parse error") + "\nNothing was changed.")
+        return 1
+    lines = diff_shortcuts(list(current["shortcuts"].values()), list(restored["shortcuts"].values()))
+    print("[*] Undo would change shortcuts.vdf like this:")
+    print("\n".join(f"  {l}" for l in lines) if lines else "  (no differences)")
+    restored_ids = {(sc_get(s, "appid", 0) or 0) & 0xFFFFFFFF for s in restored["shortcuts"].values()}
+    dropped = [s for s in current["shortcuts"].values()
+               if gfn_game_cms_id(s) and (sc_get(s, "appid", 0) or 0) & 0xFFFFFFFF not in restored_ids]
+    print(f"\n[*] Artwork of {len(dropped)} GFN shortcut(s) that the undo removes will be deleted.")
+    if args.dry_run:
+        print(f"\n[DRY RUN] {shortcuts_file} was not modified.")
+        return 0
+    if not lines:
+        print("[✓] Nothing to undo.")
+        return 0
+    if not gui_yesno("Undo?", f"Restore shortcuts.vdf from\n{os.path.basename(backup)}?\n\n"
+                              f"{len(dropped)} GFN shortcut(s) will be removed with their artwork.\n"
+                              "Your current file is backed up first."):
+        print("[!] Cancelled; nothing was changed.")
+        return 0
+    if not ensure_steam_closed() or is_steam_running():
+        gui_error("Steam is still running", "Close Steam and try again. Nothing was changed.")
+        return 1
+    safety = write_shortcuts_file(shortcuts_file, restored, backup_kind="undo")
+    print(f"[*] Previous state saved as: {safety}")
+    grid_dir = get_grid_dir(user_dir)
+    art = sum(delete_artworks(grid_dir, sc_get(s, "appid", 0) or 0) for s in dropped)
+    print(f"[✓] Restored shortcuts.vdf; removed {art} artwork file(s).")
+    print(f"    To revert this undo: python3 gfn_sync_library.py --undo {safety}")
+    gui_info("Undo complete", f"Restored shortcuts.vdf from {os.path.basename(backup)}.")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Sync the GeForce NOW library to Steam.")
     parser.add_argument("--dry-run", action="store_true",
@@ -244,7 +324,13 @@ def main(argv=None):
                         help="sync every owned game without the selection wizard")
     parser.add_argument("--steam-user", metavar="ID",
                         help="Steam profile to use (userdata folder number or SteamID64)")
+    parser.add_argument("--undo", nargs="?", const="latest", metavar="BACKUP",
+                        help="restore shortcuts.vdf from the latest sync/cleanup backup "
+                             "(or the given backup file) and remove artwork the undo drops; "
+                             "with --dry-run, only show what would change")
     args = parser.parse_args(argv)
+    if args.undo:
+        return run_undo(args)
 
     print("╔══════════════════════════════════════════════════╗")
     print("║  GeForce NOW — Library Sync                     ║")
@@ -280,16 +366,9 @@ def main(argv=None):
     print(f"[✓] Found {len(all_games)} owned games.\n")
 
     # ── Step 2: detect the active Steam profile ──
-    user_dir, steam3_id, notes = find_active_steam_user(args.steam_user)
+    user_dir, steam3_id = resolve_profile(args)
     if not user_dir:
-        print("[!] Steam profile lookup:")
-        for note in notes:
-            print(f"    - {note}")
-        gui_error("Steam not found",
-                  "No Steam user profile found (details in the terminal).\n"
-                  "If you know it, pass the userdata folder number with --steam-user.")
         return 1
-    print(f"[*] Steam profile: {steam3_id} ({notes[-1].split(': ', 1)[-1]})\n")
     shortcuts_file = os.path.join(user_dir, "config", "shortcuts.vdf")
     vdf, err = load_shortcuts(shortcuts_file)
     if err:
@@ -325,6 +404,18 @@ def main(argv=None):
     if args.dry_run:
         print(f"[DRY RUN] {shortcuts_file} was not modified.")
         return 0
+    pending = sum(1 for c in changes if c[0] != "KEEP")
+    if pending == 0:
+        gui_info("Nothing to change", "All selected games are already synced.")
+        print("[✓] Nothing to change; shortcuts.vdf was not modified.")
+        return 0
+    if not gui_yesno("Apply these changes?",
+                     f"Write {pending} shortcut change(s) to Steam?\n"
+                     "(The full list is in the terminal.)\n\n"
+                     "A backup is made first; undo later with:\n"
+                     "python3 gfn_sync_library.py --undo"):
+        print("[!] Cancelled; nothing was written.")
+        return 0
 
     # ── Step 6: write (Steam must be closed) ──
     if not ensure_steam_closed():
@@ -338,6 +429,7 @@ def main(argv=None):
     if backup:
         print(f"[*] Backup: {backup}")
     print(f"[✓] Wrote {shortcuts_file}")
+    print("    Undo with: python3 gfn_sync_library.py --undo")
 
     # ── Step 7: artwork ──
     print("\n[*] Fetching native GFN artwork...")

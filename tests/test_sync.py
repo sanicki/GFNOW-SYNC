@@ -270,13 +270,22 @@ def quiet_gui(monkeypatch):
     for mod in (S, gfn_cleanup):
         monkeypatch.setattr(mod, "gui_info", lambda *a: None)
         monkeypatch.setattr(mod, "gui_error", lambda *a: None)
+        monkeypatch.setattr(mod, "start_steam", lambda: None)
     monkeypatch.setattr(C, "_download_image", lambda url: None)
+
+
+def answers(**by_title):
+    """gui_yesno stub: answer by dialog title; anything else is 'no'."""
+    return lambda title, question: by_title.get(title, False)
+
+
+YES_APPLY = answers(**{"Apply these changes?": True})
 
 
 def test_sync_refuses_while_steam_runs(fake_env, quiet_gui, monkeypatch):
     before = fake_env.read_bytes()
     monkeypatch.setattr(S, "is_steam_running", lambda: True)
-    monkeypatch.setattr(S, "gui_yesno", lambda *a: False)
+    monkeypatch.setattr(S, "gui_yesno", YES_APPLY)  # yes to apply, no to closing Steam
     assert S.main(["--all"]) == 1
     assert fake_env.read_bytes() == before
     assert os.listdir(fake_env.parent) == ["shortcuts.vdf"]
@@ -285,7 +294,7 @@ def test_sync_refuses_while_steam_runs(fake_env, quiet_gui, monkeypatch):
 def test_real_sync_then_cleanup(fake_env, quiet_gui, monkeypatch):
     original = fake_env.read_bytes()
     monkeypatch.setattr(S, "is_steam_running", lambda: False)
-    monkeypatch.setattr(S, "gui_yesno", lambda *a: False)
+    monkeypatch.setattr(S, "gui_yesno", YES_APPLY)
     assert S.main(["--all"]) == 0
     backups = [f for f in os.listdir(fake_env.parent) if f.endswith(".bak")]
     assert len(backups) == 1
@@ -353,3 +362,91 @@ def test_shortcuts_diff_tool(tmp_path):
     assert out == ["+ added:   G [GeForce NOW]", "~ changed: GeForce NOW",
                    "    lastplaytime: None -> 123"]
     assert D.main([str(a), str(a)]) == 0
+
+
+
+def test_declining_confirmation_writes_nothing(fake_env, quiet_gui, monkeypatch):
+    before = fake_env.read_bytes()
+    monkeypatch.setattr(S, "is_steam_running", lambda: False)
+    monkeypatch.setattr(S, "gui_yesno", answers())
+    assert S.main(["--all"]) == 0
+    assert fake_env.read_bytes() == before
+    assert os.listdir(fake_env.parent) == ["shortcuts.vdf"]
+
+
+def test_wizard_selection_only_syncs_picked_games(fake_env, quiet_gui, monkeypatch):
+    monkeypatch.setattr(S, "is_steam_running", lambda: False)
+    monkeypatch.setattr(S, "gui_yesno", YES_APPLY)
+    monkeypatch.setattr(S, "gui_checklist_stores", lambda counts: list(counts))
+    monkeypatch.setattr(S, "gui_checklist_games", lambda by_store, synced: ["100358911"])
+    assert S.main([]) == 0
+    synced = C.parse_binary_vdf(fake_env.read_bytes())["shortcuts"]
+    assert [C.gfn_game_cms_id(sc) for sc in synced.values()] == [None, "100358911"]
+
+
+def _grid(fake_env):
+    return fake_env.parent / "grid"
+
+
+def test_undo_restores_pre_sync_file_and_removes_artwork(fake_env, quiet_gui, monkeypatch):
+    original = fake_env.read_bytes()
+    monkeypatch.setattr(S, "is_steam_running", lambda: False)
+    monkeypatch.setattr(S, "gui_yesno", YES_APPLY)
+    jpeg = b"\xff\xd8\xff\xe0" + b"\0" * 200
+    monkeypatch.setattr(C, "_download_image", lambda url: jpeg)
+    assert S.main(["--all"]) == 0
+    assert len(list(_grid(fake_env).iterdir())) > 0
+    after_sync = fake_env.read_bytes()
+
+    # dry run of the undo changes nothing
+    assert S.main(["--undo", "--dry-run"]) == 0
+    assert fake_env.read_bytes() == after_sync
+
+    # declining changes nothing
+    assert S.main(["--undo"]) == 0
+    assert fake_env.read_bytes() == after_sync
+
+    monkeypatch.setattr(S, "gui_yesno", answers(**{"Undo?": True}))
+    assert S.main(["--undo"]) == 0
+    assert fake_env.read_bytes() == original
+    assert list(_grid(fake_env).iterdir()) == []
+    undo_backups = [b for b in C.list_backups(str(fake_env)) if b[1] == "undo"]
+    assert len(undo_backups) == 1
+    assert open(undo_backups[0][0], "rb").read() == after_sync
+
+    # --undo again picks the sync backup, not its own safety copy: nothing left to undo
+    assert S.main(["--undo"]) == 0
+    assert fake_env.read_bytes() == original
+
+    # the undo itself can be reverted with the safety backup it printed
+    assert S.main(["--undo", undo_backups[0][0]]) == 0
+    assert fake_env.read_bytes() == after_sync
+
+
+def test_undo_refuses_while_steam_runs(fake_env, quiet_gui, monkeypatch):
+    monkeypatch.setattr(S, "is_steam_running", lambda: False)
+    monkeypatch.setattr(S, "gui_yesno", YES_APPLY)
+    assert S.main(["--all"]) == 0
+    after_sync = fake_env.read_bytes()
+    monkeypatch.setattr(S, "is_steam_running", lambda: True)
+    monkeypatch.setattr(S, "gui_yesno", answers(**{"Undo?": True}))
+    assert S.main(["--undo"]) == 1
+    assert fake_env.read_bytes() == after_sync
+
+
+def test_backup_names_and_order(tmp_path):
+    f = tmp_path / "shortcuts.vdf"
+    f.write_bytes(b"x")
+    for name in ["shortcuts.vdf.gfnsync-sync-20261201-100000.bak",
+                 "shortcuts.vdf.gfnsync-cleanup-20261202-100000.bak",
+                 "shortcuts.vdf.gfnsync-undo-20261203-100000.bak",
+                 "shortcuts.vdf.gfnsync-sync-20261202-100000-1.bak",
+                 "shortcuts.vdf.bak", "other.vdf.gfnsync-sync-20261209-100000.bak"]:
+        (tmp_path / name).write_bytes(b"y")
+    got = [(os.path.basename(p), k) for p, k, _s in C.list_backups(str(f))]
+    assert got == [("shortcuts.vdf.gfnsync-undo-20261203-100000.bak", "undo"),
+                   ("shortcuts.vdf.gfnsync-sync-20261202-100000-1.bak", "sync"),
+                   ("shortcuts.vdf.gfnsync-cleanup-20261202-100000.bak", "cleanup"),
+                   ("shortcuts.vdf.gfnsync-sync-20261201-100000.bak", "sync")]
+    made = C.backup_file(str(f), kind="cleanup")
+    assert ".gfnsync-cleanup-" in made

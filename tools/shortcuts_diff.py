@@ -14,7 +14,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from gfn_common import parse_binary_vdf, has_gfn_tag, sc_get  # noqa: E402
+from gfn_common import parse_binary_vdf, diff_shortcuts  # noqa: E402
 
 
 def load(path):
@@ -25,31 +25,8 @@ def load(path):
     return list(vdf["shortcuts"].values())
 
 
-def ident(sc):
-    appid = sc_get(sc, "appid", 0) or 0
-    return ("appid", appid & 0xFFFFFFFF) if appid else ("name", sc_get(sc, "AppName", ""))
-
-
-def label(sc):
-    gfn = " [GeForce NOW]" if has_gfn_tag(sc) else ""
-    return f"{sc_get(sc, 'AppName', '?')}{gfn}"
-
-
 def diff(old, new):
-    old_by = {ident(s): s for s in old}
-    new_by = {ident(s): s for s in new}
-    removed = sorted(f"- removed: {label(old_by[k])}" for k in old_by.keys() - new_by.keys())
-    added = sorted(f"+ added:   {label(new_by[k])}" for k in new_by.keys() - old_by.keys())
-    changed = []
-    for key in sorted(old_by.keys() & new_by.keys(), key=str):
-        a, b = old_by[key], new_by[key]
-        la = {k.lower(): v for k, v in a.items()}
-        lb = {k.lower(): v for k, v in b.items()}
-        fields = [f"    {k}: {la.get(k)!r} -> {lb.get(k)!r}"
-                  for k in sorted(la.keys() | lb.keys()) if la.get(k) != lb.get(k)]
-        if fields:
-            changed += [f"~ changed: {label(b)}"] + fields
-    return removed + added + changed
+    return diff_shortcuts(old, new)
 
 
 def main(argv):
