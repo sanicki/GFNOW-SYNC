@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-gfn_steam_input_fix.py — Fix des permissions Steam Input pour GeForce NOW.
+gfn_steam_input_fix.py — Steam Input permission fix for GeForce NOW.
 
-Permet l'utilisation de périphériques non supportés nativement par GFN
-(ex: Yoke Turtle Beach) via la traduction Steam Input → XInput.
+Lets you use peripherals GFN does not support natively
+(e.g. a Turtle Beach yoke) through Steam Input -> XInput translation.
 
-Fonctionnalités :
-- Auto-détection du Flatpak GFN installé
-- Application des permissions udev
-- GUI (kdialog) avec fallback terminal
-- Rappel des étapes manuelles restantes
+Features:
+- Auto-detects the installed GFN Flatpak
+- Applies udev permissions
+- GUI (kdialog) with terminal fallback
+- Reminds you of the remaining manual steps
 
-Prérequis : gfn_common.py dans le même dossier.
+Requires gfn_common.py in the same directory.
 """
 
 import subprocess
@@ -26,7 +26,7 @@ from gfn_common import (
 
 
 def apply_udev_permission(flatpak_id):
-    """Applique la permission udev au Flatpak GFN."""
+    """Grant the GFN Flatpak read access to udev."""
     try:
         subprocess.run(
             ["flatpak", "override", "--user", "--filesystem=/run/udev:ro", flatpak_id],
@@ -43,54 +43,54 @@ def main():
     print("║  GeForce NOW — Fix Steam Input / Yoke           ║")
     print("╚══════════════════════════════════════════════════╝\n")
 
-    # Détection du backend
+    # Backend detection
     flatpak_id, _, backend_name = detect_gfn_backend()
     if not flatpak_id:
-        gui_error("Backend introuvable",
-                  "Aucune application GeForce NOW détectée.\n"
-                  "Installez le client officiel NVIDIA ou gfn-electron via Flatpak.")
+        gui_error("No backend found",
+                  "No GeForce NOW application detected.\n"
+                  "Install the official NVIDIA client or gfn-electron via Flatpak.")
         sys.exit(1)
 
-    print(f"[✓] Backend détecté : {backend_name}")
-    print(f"    Flatpak : {flatpak_id}\n")
+    print(f"[✓] Backend detected: {backend_name}")
+    print(f"    Flatpak: {flatpak_id}\n")
 
     # Confirmation
     if not gui_yesno(
-        "Appliquer le fix Steam Input ?",
-        f"Ce script va accorder les permissions d'accès aux périphériques\n"
-        f"(udev) au Flatpak '{flatpak_id}'.\n\n"
-        f"Cela permet à Steam Input de traduire les entrées de\n"
-        f"périphériques spéciaux (Yoke, HOTAS, volants...)\n"
-        f"en manette Xbox standard pour GeForce NOW.\n\n"
-        f"Appliquer ?",
+        "Apply the Steam Input fix?",
+        f"This script will grant device access permissions\n"
+        f"(udev) to the '{flatpak_id}' Flatpak.\n\n"
+        f"This lets Steam Input translate input from\n"
+        f"special peripherals (yokes, HOTAS, wheels...)\n"
+        f"into a standard Xbox controller for GeForce NOW.\n\n"
+        f"Apply?",
     ):
-        print("[!] Opération annulée.")
+        print("[!] Operation cancelled.")
         sys.exit(0)
 
-    # Application
-    print("[*] Application des permissions udev...")
+    # Apply
+    print("[*] Applying udev permissions...")
     if apply_udev_permission(flatpak_id):
-        print("[✓] Permissions appliquées avec succès !\n")
+        print("[✓] Permissions applied successfully!\n")
 
         next_steps = (
-            "Permissions appliquées avec succès !\n\n"
-            "Étapes restantes (dans Steam, Gaming Mode) :\n\n"
-            "1. Sélectionnez un jeu GFN dans votre bibliothèque\n"
-            "2. Cliquez sur l'icône Manette (à côté du bouton Jouer)\n"
-            "3. Appliquez le modèle \"Manette classique\" (Gamepad)\n"
-            "4. Mappez les axes de votre Yoke / HOTAS sur les\n"
-            "   sticks et boutons virtuels\n\n"
-            "Steam traduira vos entrées en XInput pour GFN."
+            "Permissions applied successfully!\n\n"
+            "Remaining steps (in Steam, Game Mode):\n\n"
+            "1. Select a GFN game in your library\n"
+            "2. Click the controller icon (next to the Play button)\n"
+            "3. Apply the \"Gamepad\" template\n"
+            "4. Map your yoke / HOTAS axes to the\n"
+            "   virtual sticks and buttons\n\n"
+            "Steam will translate your input to XInput for GFN."
         )
-        gui_info("Fix appliqué", next_steps)
+        gui_info("Fix applied", next_steps)
         print(next_steps)
     else:
         error_msg = (
-            f"Impossible d'appliquer les permissions.\n\n"
-            f"Essayez manuellement dans un terminal :\n"
+            f"Could not apply the permissions.\n\n"
+            f"Try it manually in a terminal:\n"
             f"flatpak override --user --filesystem=/run/udev:ro {flatpak_id}"
         )
-        gui_error("Erreur", error_msg)
+        gui_error("Error", error_msg)
         print(f"[✗] {error_msg}")
         sys.exit(1)
 

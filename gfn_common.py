@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-gfn_common.py — Module partagé pour la suite GeForce NOW SteamOS.
+gfn_common.py — Shared module for the GeForce NOW SteamOS suite.
 
-Contient :
-- Parseur/Écrivain binaire VDF (shortcuts.vdf)
-- Helpers GUI (kdialog avec fallback terminal)
-- Détection automatique du backend GFN (Flatpak)
-- Résolution des chemins Steam
+Contains:
+- Binary VDF reader/writer (shortcuts.vdf)
+- GUI helpers (kdialog with terminal fallback)
+- Automatic GFN backend detection (Flatpak)
+- Steam path resolution
 """
 
 import binascii
@@ -23,12 +23,12 @@ import subprocess
 import time
 
 # ──────────────────────────────────────────────
-# Configuration des Flatpaks GFN supportés
+# Supported GFN Flatpaks
 # ──────────────────────────────────────────────
 GFN_BACKENDS = [
     {
         "id": "com.nvidia.geforcenow",
-        "name": "NVIDIA GeForce NOW (Officiel)",
+        "name": "NVIDIA GeForce NOW (official)",
         "cache_paths": [
             "~/.var/app/com.nvidia.geforcenow/.local/state/NVIDIA/GeForceNOW/CefCache/Default/Local Storage/leveldb",
             "~/.var/app/com.nvidia.geforcenow/config/GeForceNOW/Local Storage/leveldb",
@@ -37,7 +37,7 @@ GFN_BACKENDS = [
     },
     {
         "id": "com.github.hmlendea.gfn-electron",
-        "name": "GFN Electron (Communautaire)",
+        "name": "GFN Electron (community)",
         "cache_paths": [
             "~/.var/app/com.github.hmlendea.gfn-electron/config/gfn-electron/Local Storage/leveldb",
             "~/.config/gfn-electron/Local Storage/leveldb",
@@ -45,7 +45,7 @@ GFN_BACKENDS = [
     },
     {
         "id": "com.github.hmlendea.geforcenow-electron",
-        "name": "GeForce NOW Electron (Communautaire ancien)",
+        "name": "GeForce NOW Electron (community, legacy)",
         "cache_paths": [
             "~/.var/app/com.github.hmlendea.geforcenow-electron/config/geforcenow-electron/Local Storage/leveldb",
             "~/.config/geforcenow-electron/Local Storage/leveldb",
@@ -58,10 +58,10 @@ CONFIG_DIR = os.path.expanduser("~/.config/gfn-sync")
 
 
 # ──────────────────────────────────────────────
-# Détection du backend GFN
+# GFN backend detection
 # ──────────────────────────────────────────────
 def detect_gfn_backend():
-    """Détecte le Flatpak GFN installé et retourne (flatpak_id, cache_dir) ou (None, None)."""
+    """Detect the installed GFN Flatpak; return (flatpak_id, cache_dir, name) or (None, None, None)."""
     for backend in GFN_BACKENDS:
         for cache_path in backend["cache_paths"]:
             expanded = os.path.expanduser(cache_path)
@@ -71,10 +71,10 @@ def detect_gfn_backend():
 
 
 # ──────────────────────────────────────────────
-# Chemins Steam
+# Steam paths
 # ──────────────────────────────────────────────
 def get_steam_user_dirs():
-    """Retourne la liste des dossiers utilisateur Steam."""
+    """Return the list of Steam user directories."""
     candidates = [
         os.path.expanduser("~/.steam/steam/userdata"),
         os.path.expanduser("~/.local/share/Steam/userdata"),
@@ -91,10 +91,10 @@ def get_steam_user_dirs():
 
 def get_active_steam_user_dir():
     """
-    Retourne le dossier du profil Steam actif (MostRecent=1).
-    Parse loginusers.vdf pour trouver le SteamID64 actif,
-    puis calcule le Steam3 ID correspondant.
-    Retourne (user_dir, steam3_id) ou (None, None).
+    Return the active Steam profile directory (MostRecent=1).
+    Parses loginusers.vdf to find the active SteamID64,
+    then computes the matching Steam3 ID.
+    Returns (user_dir, steam3_id) or (None, None).
     """
     STEAM3_OFFSET = 76561197960265728
 
@@ -111,11 +111,11 @@ def get_active_steam_user_dir():
             with open(config_path, "r") as f:
                 content = f.read()
 
-            # Parse simple : chercher le SteamID64 suivi de MostRecent=1
+            # Simple parse: look for a SteamID64 followed by MostRecent=1
             current_id = None
             for line in content.splitlines():
                 stripped = line.strip().strip('"')
-                # Ligne contenant un SteamID64 (17 chiffres)
+                # Line holding a SteamID64 (17 digits)
                 if stripped.isdigit() and len(stripped) >= 17:
                     current_id = stripped
                 elif "MostRecent" in line and '"1"' in line and current_id:
@@ -142,23 +142,23 @@ def get_active_steam_user_dir():
 
 
 def get_grid_dir(user_dir):
-    """Retourne le chemin du dossier grid pour un utilisateur Steam."""
+    """Return the grid artwork directory for a Steam user."""
     grid_dir = os.path.join(user_dir, "config", "grid")
     os.makedirs(grid_dir, exist_ok=True)
     return grid_dir
 
 
 # ──────────────────────────────────────────────
-# Extraction des jeux
+# Game extraction
 # ──────────────────────────────────────────────
 def extract_games(flatpak_id):
     """
-    Extrait les jeux depuis le cache GFN.
-    Essaie d'abord le CacheStorage (client officiel NVIDIA),
-    puis le LevelDB (clients communautaires).
-    Retourne un dict : { cmsId: {"title": str, "store": str, ...} }
+    Extract games from the GFN cache.
+    Tries CacheStorage first (official NVIDIA client),
+    then LevelDB (community clients).
+    Returns a dict: { cmsId: {"title": str, "store": str, ...} }
     """
-    # Tenter CacheStorage (client officiel)
+    # Try CacheStorage (official client)
     cachestorage_dirs = [
         f"~/.var/app/{flatpak_id}/.local/state/NVIDIA/GeForceNOW/CefCache/Default/Service Worker/CacheStorage",
     ]
@@ -169,7 +169,7 @@ def extract_games(flatpak_id):
             if games:
                 return games
 
-    # Fallback : LevelDB (clients communautaires)
+    # Fallback: LevelDB (community clients)
     for backend in GFN_BACKENDS:
         if backend["id"] == flatpak_id:
             for cache_path in backend["cache_paths"]:
@@ -184,10 +184,10 @@ def extract_games(flatpak_id):
 
 def _extract_from_cachestorage(cachestorage_dir):
     """
-    Extrait les jeux depuis les fichiers Service Worker CacheStorage.
-    Format du client officiel NVIDIA GeForce NOW.
-    Retourne un dict : { variant_id: {"title", "store", "shortName", "parentGameId", "images"} }
-    Seuls les jeux avec au moins une variante "selected: true" sont inclus.
+    Extract games from Service Worker CacheStorage files.
+    Format used by the official NVIDIA GeForce NOW client.
+    Returns a dict: { variant_id: {"title", "store", "shortName", "parentGameId", "images"} }
+    Only variants with "selected: true" are included.
     """
     games = {}
 
@@ -285,9 +285,9 @@ def _extract_from_cachestorage(cachestorage_dir):
 
 def _extract_from_leveldb(leveldb_dir):
     """
-    Scanne les fichiers LevelDB pour extraire les jeux GFN.
-    Format des clients communautaires (gfn-electron).
-    Retourne un dict : { cmsId: {"title": str, "store": str} }
+    Scan LevelDB files to extract GFN games.
+    Format used by community clients (gfn-electron).
+    Returns a dict: { cmsId: {"title": str, "store": str} }
     """
     games = {}
 
@@ -321,7 +321,7 @@ def _extract_from_leveldb(leveldb_dir):
                     title_match = title_pattern.search(window)
                     title = title_match.group(1).decode("utf-8", errors="ignore") if title_match else None
 
-                    store = "Inconnu"
+                    store = "Unknown"
                     for sp in store_patterns:
                         store_match = sp.search(window)
                         if store_match:
@@ -340,7 +340,7 @@ def _extract_from_leveldb(leveldb_dir):
 
 
 def _normalize_store_name(store):
-    """Normalise les noms de store pour un affichage cohérent."""
+    """Normalize store names for consistent display."""
     store_lower = store.lower().strip()
     if "steam" in store_lower:
         return "Steam"
@@ -354,20 +354,20 @@ def _normalize_store_name(store):
         return "GOG"
     elif store_lower in ("ea", "ea app", "ea play") or "origin" in store_lower:
         return "EA App"
-    return store if store != "Inconnu" else "Autre"
+    return store if store != "Unknown" else "Other"
 
 
 # ──────────────────────────────────────────────
-# Parseur / Écrivain VDF binaire (via lib vdf)
+# Binary VDF reader / writer (via the vdf module)
 # ──────────────────────────────────────────────
 def parse_binary_vdf(data):
-    """Parse un fichier VDF binaire en dict Python."""
+    """Parse binary VDF bytes into a Python dict."""
     if HAS_VDF_LIB:
         try:
             return _vdf_lib.binary_loads(data)
         except Exception:
             return {}
-    # Fallback maison
+    # Built-in fallback
     pos = 0
 
     def read_string():
@@ -407,10 +407,10 @@ def parse_binary_vdf(data):
 
 
 def write_binary_vdf(vdf_dict):
-    """Sérialise un dict Python en VDF binaire."""
+    """Serialize a Python dict to binary VDF."""
     if HAS_VDF_LIB:
         return _vdf_lib.binary_dumps(vdf_dict)
-    # Fallback maison (signed int32)
+    # Built-in fallback (signed int32)
     out = bytearray()
 
     def write_string(s):
@@ -437,12 +437,12 @@ def write_binary_vdf(vdf_dict):
     out.append(0)
     write_string(root_key)
     write_map(vdf_dict[root_key])
-    out.append(8)  # Root-level end marker (requis par Steam)
+    out.append(8)  # Root-level end marker (required by Steam)
     return bytes(out)
 
 
 def _to_signed32(val):
-    """Convertit un entier en signed int32."""
+    """Convert an integer to a signed int32."""
     val = val & 0xFFFFFFFF
     if val >= 0x80000000:
         val -= 0x100000000
@@ -451,9 +451,9 @@ def _to_signed32(val):
 
 def generate_shortcut_appid(exe, app_name):
     """
-    Génère un AppID déterministe pour un raccourci non-Steam.
-    Formule standard : crc32(exe + app_name) | 0x80000000
-    Retourne un signed int32 (requis par Steam).
+    Generate a deterministic AppID for a non-Steam shortcut.
+    Standard formula: crc32(exe + app_name) | 0x80000000
+    Returns a signed int32 (required by Steam).
     """
     key = (exe + app_name).encode("utf-8")
     crc = binascii.crc32(key) & 0xFFFFFFFF
@@ -462,17 +462,17 @@ def generate_shortcut_appid(exe, app_name):
 
 
 def backup_file(filepath):
-    """Crée une copie de sauvegarde d'un fichier."""
+    """Create a backup copy of a file."""
     backup_path = filepath + ".bak"
     shutil.copyfile(filepath, backup_path)
     return backup_path
 
 
 # ──────────────────────────────────────────────
-# GUI Helpers (kdialog + fallback terminal)
+# GUI helpers (kdialog + terminal fallback)
 # ──────────────────────────────────────────────
 def _has_kdialog():
-    """Vérifie si kdialog est disponible."""
+    """Check whether kdialog is available."""
     try:
         subprocess.run(["kdialog", "--version"], capture_output=True, check=True)
         return True
@@ -484,7 +484,7 @@ HAS_KDIALOG = _has_kdialog()
 
 
 def gui_info(title, message):
-    """Affiche un message d'information."""
+    """Show an information message."""
     if HAS_KDIALOG:
         subprocess.run(["kdialog", "--title", title, "--msgbox", message])
     else:
@@ -493,7 +493,7 @@ def gui_info(title, message):
 
 
 def gui_error(title, message):
-    """Affiche un message d'erreur."""
+    """Show an error message."""
     if HAS_KDIALOG:
         subprocess.run(["kdialog", "--title", title, "--error", message])
     else:
@@ -502,7 +502,7 @@ def gui_error(title, message):
 
 
 def gui_yesno(title, question):
-    """Pose une question oui/non. Retourne True si oui."""
+    """Ask a yes/no question. Return True for yes."""
     if HAS_KDIALOG:
         result = subprocess.run(
             ["kdialog", "--title", title, "--yesno", question],
@@ -511,12 +511,12 @@ def gui_yesno(title, question):
         return result.returncode == 0
     else:
         print(f"\n❓ {title}")
-        reply = input(f"   {question} (o/n) : ").strip().lower()
-        return reply in ("o", "oui", "y", "yes")
+        reply = input(f"   {question} (y/n): ").strip().lower()
+        return reply in ("y", "yes")
 
 
 def gui_input(title, label, default=""):
-    """Demande une saisie texte. Retourne la valeur ou None si annulé."""
+    """Ask for text input. Return the value, or None if cancelled."""
     if HAS_KDIALOG:
         result = subprocess.run(
             ["kdialog", "--title", title, "--inputbox", label, default],
@@ -528,39 +528,39 @@ def gui_input(title, label, default=""):
         return None
     else:
         print(f"\n📝 {title}")
-        val = input(f"   {label} [{default}] : ").strip()
+        val = input(f"   {label} [{default}]: ").strip()
         return val if val else (default if default else None)
 
 
 def gui_checklist_stores(stores_with_counts):
     """
-    Affiche une checklist de stores.
+    Show a checklist of stores.
     stores_with_counts: dict { store_name: count }
-    Retourne la liste des stores sélectionnés.
+    Returns the list of selected stores.
     """
     store_names = list(stores_with_counts.keys())
 
     if HAS_KDIALOG:
-        args = ["kdialog", "--title", "Sélection des Stores", "--checklist",
-                "Sélectionnez les stores à synchroniser :"]
+        args = ["kdialog", "--title", "Store selection", "--checklist",
+                "Select the stores to sync:"]
         for i, store in enumerate(store_names):
             count = stores_with_counts[store]
-            args.extend([str(i), f"{store}  ({count} jeux)", "off"])
+            args.extend([str(i), f"{store}  ({count} games)", "off"])
         result = subprocess.run(args, capture_output=True, text=True)
         if result.returncode != 0:
-            return []  # Annulé
+            return []  # Cancelled
         selected_indices = result.stdout.strip().replace('"', '').split()
         return [store_names[int(idx)] for idx in selected_indices if idx.isdigit()]
     else:
         # Terminal fallback
         print("\n╔══════════════════════════════════════╗")
-        print("║     SÉLECTION DES STORES             ║")
+        print("║     STORE SELECTION                  ║")
         print("╚══════════════════════════════════════╝")
         for i, store in enumerate(store_names):
             count = stores_with_counts[store]
-            print(f"  [{i+1}] {store}  ({count} jeux)")
-        print(f"\n  Commandes : all | none | numéros séparés par des espaces")
-        reply = input("  Votre sélection : ").strip().lower()
+            print(f"  [{i+1}] {store}  ({count} games)")
+        print(f"\n  Commands: all | none | space-separated numbers")
+        reply = input("  Your selection: ").strip().lower()
         if reply == "all":
             return store_names
         elif reply == "" or reply == "none":
@@ -577,15 +577,15 @@ def gui_checklist_stores(stores_with_counts):
 
 def gui_checklist_games(games_by_store, already_synced=None):
     """
-    Affiche une checklist de jeux groupés par store.
+    Show a checklist of games grouped by store.
     games_by_store: dict { store_name: [ (cms_id, title), ... ] }
-    already_synced: set de cms_id déjà présents dans Steam (optionnel)
-    Retourne la liste des cms_id sélectionnés.
+    already_synced: set of cms_ids already present in Steam (optional)
+    Returns the list of selected cms_ids.
     """
     if already_synced is None:
         already_synced = set()
 
-    # Construire la liste plate avec séparateurs visuels
+    # Build the flat list with visual separators
     flat_items = []  # (cms_id, display_label, store, is_synced)
     for store, game_list in games_by_store.items():
         for cms_id, title in sorted(game_list, key=lambda x: x[1].lower()):
@@ -596,33 +596,33 @@ def gui_checklist_games(games_by_store, already_synced=None):
     new_count = len(flat_items) - synced_count
 
     if HAS_KDIALOG:
-        header = "Sélectionnez les jeux à synchroniser :"
+        header = "Select the games to sync:"
         if synced_count > 0:
-            header += (f"\n\n({synced_count} jeu(x) déjà synchronisé(s), "
-                       f"{new_count} nouveau(x))\n"
-                       "Décocher un jeu [déjà sync] ne le supprime pas.\n"
-                       "Utilisez gfn_cleanup.py pour retirer des raccourcis.")
-        args = ["kdialog", "--title", "Sélection des Jeux", "--checklist", header]
+            header += (f"\n\n({synced_count} game(s) already synced, "
+                       f"{new_count} new)\n"
+                       "Unchecking an [already synced] game does not remove it.\n"
+                       "Use gfn_cleanup.py to remove shortcuts.")
+        args = ["kdialog", "--title", "Game selection", "--checklist", header]
         for cms_id, title, store, is_synced in flat_items:
             if is_synced:
-                label = f"[{store}]  {title}  [déjà sync]"
+                label = f"[{store}]  {title}  [already synced]"
             else:
                 label = f"[{store}]  {title}"
             args.extend([cms_id, label, "off"])
         result = subprocess.run(args, capture_output=True, text=True)
         if result.returncode != 0:
-            return []  # Annulé
+            return []  # Cancelled
         selected = result.stdout.strip().replace('"', '').split()
         return selected
     else:
         # Terminal fallback
         print("\n╔══════════════════════════════════════╗")
-        print("║     SÉLECTION DES JEUX               ║")
+        print("║     GAME SELECTION                   ║")
         print("╚══════════════════════════════════════╝")
         if synced_count > 0:
-            print(f"\n  ℹ️  {synced_count} jeu(x) déjà synchronisé(s) (marqués ✓)")
-            print("  ℹ️  Décocher un jeu déjà sync ne le supprime pas.")
-            print("      Utilisez gfn_cleanup.py pour retirer des raccourcis.")
+            print(f"\n  ℹ️  {synced_count} game(s) already synced (marked ✓)")
+            print("  ℹ️  Leaving an already-synced game unselected does not remove it.")
+            print("      Use gfn_cleanup.py to remove shortcuts.")
         current_store = None
         idx_map = {}
         new_ids = []
@@ -631,14 +631,14 @@ def gui_checklist_games(games_by_store, already_synced=None):
             if store != current_store:
                 current_store = store
                 print(f"\n  ── {store} ──")
-            suffix = "  ✓ déjà sync" if is_synced else ""
+            suffix = "  ✓ already synced" if is_synced else ""
             print(f"  [{i}] {title}{suffix}")
             idx_map[i] = cms_id
             if not is_synced:
                 new_ids.append(cms_id)
             i += 1
-        print(f"\n  Commandes : all | none | new (nouveaux uniquement) | numéros séparés par des espaces")
-        reply = input(f"  Votre sélection : ").strip().lower()
+        print(f"\n  Commands: all | none | new (new games only) | space-separated numbers")
+        reply = input(f"  Your selection: ").strip().lower()
         if reply == "all":
             return [item[0] for item in flat_items]
         elif reply == "" or reply == "none":
@@ -655,13 +655,13 @@ def gui_checklist_games(games_by_store, already_synced=None):
 
 def gui_checklist_cleanup(shortcuts_list):
     """
-    Affiche une checklist pour le nettoyage.
+    Show a checklist for cleanup.
     shortcuts_list: [ (index_key, app_name), ... ]
-    Retourne la liste des index_key sélectionnés.
+    Returns the list of selected index_keys.
     """
     if HAS_KDIALOG:
-        args = ["kdialog", "--title", "Nettoyage des raccourcis GFN", "--checklist",
-                "Sélectionnez les raccourcis à supprimer :"]
+        args = ["kdialog", "--title", "GFN shortcut cleanup", "--checklist",
+                "Select the shortcuts to remove:"]
         for idx_key, app_name in shortcuts_list:
             args.extend([idx_key, app_name, "on"])
         result = subprocess.run(args, capture_output=True, text=True)
@@ -670,14 +670,14 @@ def gui_checklist_cleanup(shortcuts_list):
         return result.stdout.strip().replace('"', '').split()
     else:
         print("\n╔══════════════════════════════════════╗")
-        print("║     NETTOYAGE RACCOURCIS GFN         ║")
+        print("║     GFN SHORTCUT CLEANUP             ║")
         print("╚══════════════════════════════════════╝")
         num_map = {}
         for i, (idx_key, app_name) in enumerate(shortcuts_list, 1):
             print(f"  [{i}] {app_name}")
             num_map[i] = idx_key
-        print(f"\n  Commandes : all | none | numéros séparés par des espaces")
-        reply = input("  Raccourcis à supprimer [all] : ").strip().lower()
+        print(f"\n  Commands: all | none | space-separated numbers")
+        reply = input("  Shortcuts to remove [all]: ").strip().lower()
         if reply == "" or reply == "all":
             return [item[0] for item in shortcuts_list]
         elif reply == "none":
@@ -693,10 +693,10 @@ def gui_checklist_cleanup(shortcuts_list):
 
 
 # ──────────────────────────────────────────────
-# Gestion de Steam (kill / restart)
+# Steam management (kill / restart)
 # ──────────────────────────────────────────────
 def is_steam_running():
-    """Vérifie si Steam est en cours d'exécution."""
+    """Check whether Steam is running."""
     try:
         result = subprocess.run(["pgrep", "-x", "steam"], capture_output=True)
         return result.returncode == 0
@@ -705,7 +705,7 @@ def is_steam_running():
 
 
 def restart_steam():
-    """Tue et relance Steam."""
+    """Kill and restart Steam."""
     try:
         subprocess.run(["killall", "steam"], capture_output=True)
         time.sleep(3)
@@ -716,10 +716,10 @@ def restart_steam():
 
 
 # ──────────────────────────────────────────────
-# SteamGridDB (optionnel — fallback)
+# SteamGridDB (optional fallback)
 # ──────────────────────────────────────────────
 def load_steamgriddb_key():
-    """Charge la clé API SteamGridDB depuis le fichier de config."""
+    """Load the SteamGridDB API key from the config file."""
     key_file = os.path.join(CONFIG_DIR, "steamgriddb_api_key")
     if os.path.exists(key_file):
         with open(key_file, "r") as f:
@@ -730,7 +730,7 @@ def load_steamgriddb_key():
 
 
 def save_steamgriddb_key(key):
-    """Sauvegarde la clé API SteamGridDB."""
+    """Save the SteamGridDB API key."""
     os.makedirs(CONFIG_DIR, exist_ok=True)
     key_file = os.path.join(CONFIG_DIR, "steamgriddb_api_key")
     with open(key_file, "w") as f:
@@ -738,7 +738,7 @@ def save_steamgriddb_key(key):
 
 
 def steamgriddb_request(endpoint, api_key):
-    """Effectue une requête GET sur l'API SteamGridDB."""
+    """Perform a GET request against the SteamGridDB API."""
     import urllib.request
     import json
 
@@ -755,7 +755,7 @@ def steamgriddb_request(endpoint, api_key):
 
 
 def download_file(url, dest_path):
-    """Télécharge un fichier depuis une URL."""
+    """Download a file from a URL."""
     import urllib.request
 
     try:
@@ -766,16 +766,16 @@ def download_file(url, dest_path):
 
 
 # ──────────────────────────────────────────────
-# Artworks natifs GFN (sans clé API)
+# Native GFN artwork (no API key)
 # ──────────────────────────────────────────────
 
-# Constantes du format Chromium Simple Cache
+# Chromium Simple Cache format constants
 _SIMPLE_CACHE_INITIAL_MAGIC = 0xFCFB6D1BA7725C30
 _SIMPLE_CACHE_EOF_MAGIC = 0xF4FA6F45970D41D8
 
 
 def get_gfn_cache_base_dir(flatpak_id):
-    """Retourne le répertoire de base du cache CEF pour le Flatpak GFN."""
+    """Return the CEF cache base directory for the GFN Flatpak."""
     candidates = [
         f"~/.var/app/{flatpak_id}/.local/state/NVIDIA/GeForceNOW/CefCache/Default",
         f"~/.var/app/{flatpak_id}/config/GeForceNOW/CefCache/Default",
@@ -788,7 +788,7 @@ def get_gfn_cache_base_dir(flatpak_id):
 
 
 def _detect_image_format(data):
-    """Détecte le format d'image depuis les magic bytes. Retourne l'extension ou None."""
+    """Detect the image format from magic bytes. Return the extension or None."""
     if not data or len(data) < 12:
         return None
     if data[:3] == b'\xff\xd8\xff':
@@ -802,10 +802,10 @@ def _detect_image_format(data):
 
 def _parse_simple_cache_entry(filepath):
     """
-    Parse un fichier d'entrée Chromium Simple Cache.
-    Retourne (url_key, body_bytes) ou (None, None).
+    Parse a Chromium Simple Cache entry file.
+    Returns (url_key, body_bytes) or (None, None).
 
-    Format Simple Cache (fichier _0) :
+    Simple Cache format (file _0):
       SimpleFileHeader(20) | Key(key_length) | Stream1=body | Stream0=headers | ... | EOF(s)
     """
     try:
@@ -831,13 +831,13 @@ def _parse_simple_cache_entry(filepath):
 
         url_key = data[20:key_end].decode('utf-8', errors='ignore')
 
-        # Le body (stream 1) commence juste après la clé
+        # The body (stream 1) starts right after the key
         body_start = key_end
         body_data = None
 
-        # Lire le SimpleFileEOF (les 20 derniers octets du fichier)
-        # Dans le format Simple Cache Chromium, file_0 a UN seul EOF pour
-        # le stream 0 (headers HTTP). Le stream 1 (body) se déduit par calcul.
+        # Read the SimpleFileEOF (the last 20 bytes of the file)
+        # In Chromium's Simple Cache format, file_0 has ONE EOF for
+        # stream 0 (HTTP headers). Stream 1 (body) is computed from it.
         # Layout: [Header:20][Key][Stream1=body][Stream0=headers][SHA256?][EOF:20]
         if len(data) >= key_end + 20:
             eof_offset = len(data) - 20
@@ -851,7 +851,7 @@ def _parse_simple_cache_entry(filepath):
                 if 0 < stream1_size <= (len(data) - body_start):
                     body_data = data[body_start:body_start + stream1_size]
 
-        # Fallback : détection par magic bytes si le parsing EOF échoue
+        # Fallback: detect by magic bytes if EOF parsing fails
         if body_data is None and body_start < len(data):
             remaining = data[body_start:]
             if _detect_image_format(remaining):
@@ -870,17 +870,17 @@ def _parse_simple_cache_entry(filepath):
 
 def _extract_images_from_cache(cache_base_dir):
     """
-    Extrait les images depuis le cache Chromium de GFN (HTTP Cache + CacheStorage).
-    Retourne un dict : { url: image_bytes }
+    Extract images from GFN's Chromium cache (HTTP cache + CacheStorage).
+    Returns a dict: { url: image_bytes }
     """
     images = {}
 
     scan_dirs = []
-    # HTTP Cache (les images sont probablement cachées ici)
+    # HTTP cache (images are most likely cached here)
     http_cache = os.path.join(cache_base_dir, "Cache", "Cache_Data")
     if os.path.exists(http_cache):
         scan_dirs.append(http_cache)
-    # CacheStorage du Service Worker
+    # Service Worker CacheStorage
     cs_dir = os.path.join(cache_base_dir, "Service Worker", "CacheStorage")
     if os.path.exists(cs_dir):
         scan_dirs.append(cs_dir)
@@ -895,7 +895,7 @@ def _extract_images_from_cache(cache_base_dir):
                 filepath = os.path.join(root, filename)
                 try:
                     fsize = os.path.getsize(filepath)
-                    # Ignorer les fichiers trop petits (<1 Ko) ou trop gros (>10 Mo)
+                    # Skip files that are too small (<1 KB) or too large (>10 MB)
                     if fsize < 1024 or fsize > 10 * 1024 * 1024:
                         continue
                 except OSError:
@@ -910,13 +910,13 @@ def _extract_images_from_cache(cache_base_dir):
 
 def fetch_native_artworks(user_dir, created_entries, appid_map, all_games, flatpak_id):
     """
-    Récupère les artworks en utilisant les sources natives GFN (sans clé API).
+    Fetch artwork using native GFN sources (no API key).
 
-    Stratégie à 2 niveaux :
-      Niveau 1 : Extraction depuis le cache local Chromium (100% offline)
-      Niveau 2 : Téléchargement depuis le CDN NVIDIA via les URLs déjà extraites (online, gratuit)
+    Two-tier strategy:
+      Tier 1: carve images from the local Chromium cache (fully offline)
+      Tier 2: download from the NVIDIA CDN using the URLs already extracted (online, free)
 
-    Retourne (nb_images_total, liste_jeux_sans_artwork).
+    Returns (total_image_count, set_of_games_without_artwork).
     """
     grid_dir = get_grid_dir(user_dir)
     total_count = 0
@@ -924,16 +924,16 @@ def fetch_native_artworks(user_dir, created_entries, appid_map, all_games, flatp
     missing_art_games = set()
     no_url_count = 0
 
-    # ── Niveau 1 : Construire un cache d'images locales ──
+    # ── Tier 1: build an in-memory cache of local images ──
     cache_base = get_gfn_cache_base_dir(flatpak_id)
     local_images = {}
     if cache_base:
-        print("  [*] Scan du cache local pour les images...", flush=True)
+        print("  [*] Scanning the local cache for images...", flush=True)
         local_images = _extract_images_from_cache(cache_base)
         if local_images:
-            print(f"  [✓] {len(local_images)} images trouvées dans le cache local")
+            print(f"  [✓] {len(local_images)} images found in the local cache")
         else:
-            print("  [~] Aucune image dans le cache local, passage au CDN NVIDIA")
+            print("  [~] No images in the local cache, falling back to the NVIDIA CDN")
 
     for i, (app_name, _) in enumerate(created_entries, 1):
         appid = appid_map.get(app_name)
@@ -942,7 +942,7 @@ def fetch_native_artworks(user_dir, created_entries, appid_map, all_games, flatp
 
         appid_unsigned = appid & 0xFFFFFFFF
 
-        # Trouver les infos du jeu
+        # Find the game's info
         game_info = None
         for _gid, info in all_games.items():
             if info["title"] == app_name:
@@ -956,8 +956,8 @@ def fetch_native_artworks(user_dir, created_entries, appid_map, all_games, flatp
         images_urls = game_info.get("images", {})
         count = 0
 
-        # Construire la liste des artworks à récupérer
-        # Chaque élément : (url, basename_sans_ext)
+        # Build the list of artwork to fetch
+        # Each item: (url, basename_without_ext)
         artwork_tasks = []
 
         hero_url = images_urls.get("hero")
@@ -970,7 +970,7 @@ def fetch_native_artworks(user_dir, created_entries, appid_map, all_games, flatp
         if banner_url:
             artwork_tasks.append((banner_url, f"{appid_unsigned}p"))
 
-        # Types supplémentaires si disponibles dans les données du cache
+        # Extra types, if present in the cached data
         for img_key, basename_suffix in [
             ("boxArt", f"{appid_unsigned}p"),
             ("keyArt", f"{appid_unsigned}p"),
@@ -989,17 +989,17 @@ def fetch_native_artworks(user_dir, created_entries, appid_map, all_games, flatp
 
         print(f"  [{i}/{total_games}] {app_name}...", end="", flush=True)
 
-        # Cache local des téléchargements pour éviter de re-télécharger la même URL
+        # Per-game download cache so the same URL is not fetched twice
         download_cache = {}
         seen_basenames = set()
 
         for url, basename in artwork_tasks:
-            # Dédupliquer les basenames (ex: boxArt et banner → même fichier portrait)
+            # De-duplicate basenames (e.g. boxArt and banner -> same portrait file)
             if basename in seen_basenames:
                 continue
             seen_basenames.add(basename)
 
-            # Vérifier si un fichier existe déjà (avec n'importe quelle extension)
+            # Check whether a file already exists (with any extension)
             already_exists = False
             for ext in ('.png', '.jpg', '.jpeg', '.webp'):
                 if os.path.exists(os.path.join(grid_dir, basename + ext)):
@@ -1012,7 +1012,7 @@ def fetch_native_artworks(user_dir, created_entries, appid_map, all_games, flatp
 
             saved = False
 
-            # Niveau 1 : Cache local
+            # Tier 1: local cache
             if not saved and url in local_images:
                 img_data = local_images[url]
                 ext = _detect_image_format(img_data) or '.jpg'
@@ -1025,9 +1025,9 @@ def fetch_native_artworks(user_dir, created_entries, appid_map, all_games, flatp
                 except Exception:
                     pass
 
-            # Niveau 2 : Téléchargement depuis le CDN NVIDIA
+            # Tier 2: download from the NVIDIA CDN
             if not saved and url:
-                # Réutiliser un téléchargement précédent de la même URL
+                # Reuse an earlier download of the same URL
                 if url in download_cache:
                     img_data = download_cache[url]
                     ext = _detect_image_format(img_data) or '.jpg'
@@ -1040,7 +1040,7 @@ def fetch_native_artworks(user_dir, created_entries, appid_map, all_games, flatp
                     except Exception:
                         pass
                 else:
-                    # Déterminer l'extension depuis l'URL
+                    # Infer the extension from the URL
                     url_path = url.lower().split('?')[0]
                     if url_path.endswith('.png'):
                         ext = '.png'
@@ -1055,21 +1055,21 @@ def fetch_native_artworks(user_dir, created_entries, appid_map, all_games, flatp
                             with open(dest, 'rb') as f:
                                 img_data = f.read()
 
-                            # Valider que le fichier est une image réelle
+                            # Validate that the file is a real image
                             detected_ext = _detect_image_format(img_data)
                             if not detected_ext or len(img_data) < 100:
-                                # Fichier vide, corrompu ou pas une image
+                                # Empty, corrupt, or not an image
                                 os.remove(dest)
                                 continue
 
                             download_cache[url] = img_data
 
-                            # Corriger l'extension si le format réel diffère
+                            # Fix the extension if the real format differs
                             if detected_ext != ext:
                                 new_dest = os.path.join(grid_dir, basename + detected_ext)
                                 os.rename(dest, new_dest)
                         except Exception:
-                            # Nettoyage en cas d'erreur
+                            # Clean up on error
                             if os.path.exists(dest):
                                 try:
                                     os.remove(dest)
@@ -1084,9 +1084,9 @@ def fetch_native_artworks(user_dir, created_entries, appid_map, all_games, flatp
             print(f" ✓ ({count} images)")
         else:
             missing_art_games.add(app_name)
-            print(" ✗ (échec téléchargement)")
+            print(" ✗ (download failed)")
 
     if no_url_count > 0:
-        print(f"  [~] {no_url_count} jeu(x) sans URLs d'images dans le cache GFN")
+        print(f"  [~] {no_url_count} game(s) without image URLs in the GFN cache")
 
     return total_count, missing_art_games

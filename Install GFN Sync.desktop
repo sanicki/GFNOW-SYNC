@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Installer GFN Sync
-Comment=Double-cliquez pour installer GFN Sync sur SteamOS
+Name=Install GFN Sync
+Comment=Double-click to install GFN Sync on SteamOS
 Icon=utilities-terminal
 Exec=bash -c 'cd "$(dirname "$(readlink -f "%k")")" && bash install.sh'
 Terminal=true

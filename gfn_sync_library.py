@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-gfn_sync_library.py — Synchronisation de la bibliothèque GeForce NOW vers Steam.
+gfn_sync_library.py — Sync the GeForce NOW library to Steam.
 
-Fonctionnalités :
-- Détection automatique du backend GFN (officiel NVIDIA / communautaire)
-- Extraction des jeux depuis le cache GFN (CacheStorage + LevelDB)
-- Wizard 2 étapes : sélection par store, puis par jeu
-- Écriture des raccourcis dans shortcuts.vdf avec tag "GeForce NOW"
-- Lancement direct des jeux via --url-route (client officiel)
-- Récupération automatique des artworks depuis le cache GFN et le CDN NVIDIA
-- Redémarrage automatique de Steam
+Features:
+- Automatic GFN backend detection (official NVIDIA / community)
+- Game extraction from the GFN cache (CacheStorage + LevelDB)
+- Two-step wizard: pick stores, then pick games
+- Writes shortcuts to shortcuts.vdf with the "GeForce NOW" tag
+- Direct game launch via --url-route (official client)
+- Automatic artwork from the GFN cache and the NVIDIA CDN
+- Automatic Steam restart
 
-Prérequis : gfn_common.py dans le même dossier.
+Requires gfn_common.py in the same directory.
 """
 
 import os
@@ -44,7 +44,7 @@ from gfn_common import (
 
 
 def group_games_by_store(games):
-    """Groupe les jeux par store. Retourne { store: [(cms_id, title), ...] }."""
+    """Group games by store. Returns { store: [(cms_id, title), ...] }."""
     by_store = {}
     for cms_id, info in games.items():
         store = info["store"]
@@ -56,12 +56,12 @@ def group_games_by_store(games):
 
 def _build_launch_options(cms_id, info, flatpak_id):
     """
-    Construit la commande de lancement en fonction du format de données.
-    Client officiel (CacheStorage) : --url-route avec cmsId/shortName/parentGameId
-    Clients communautaires (LevelDB) : --direct-start avec cmsId
+    Build the launch command for the data format.
+    Official client (CacheStorage): --url-route with cmsId/shortName/parentGameId
+    Community clients (LevelDB): --direct-start with cmsId
     """
     if "shortName" in info and "parentGameId" in info:
-        # Client officiel NVIDIA — lancement via url-route
+        # Official NVIDIA client — launch via url-route
         url_route = (
             f"#?cmsId={cms_id}"
             f"&launchSource=External"
@@ -73,20 +73,20 @@ def _build_launch_options(cms_id, info, flatpak_id):
             f"\"/app/cef/GeForceNOW --url-route='{url_route}'\""
         )
     else:
-        # Client communautaire — lancement direct
+        # Community client — direct start
         return f"run {flatpak_id} --direct-start {cms_id}"
 
 
 def _extract_cms_id_from_shortcut(launch_opts):
     """
-    Extrait le cmsId depuis les LaunchOptions d'un raccourci existant.
-    Supporte les deux formats (url-route et direct-start).
+    Extract the cmsId from an existing shortcut's LaunchOptions.
+    Supports both formats (url-route and direct-start).
     """
-    # Format url-route (client officiel)
+    # url-route format (official client)
     match = re.search(r"cmsId=(\d+)", launch_opts)
     if match:
         return match.group(1)
-    # Format direct-start (client communautaire)
+    # direct-start format (community client)
     match = re.search(r"--direct-start\s+(\S+)", launch_opts)
     if match:
         return match.group(1)
@@ -95,14 +95,14 @@ def _extract_cms_id_from_shortcut(launch_opts):
 
 def write_shortcuts(user_dir, selected_games, all_games, flatpak_id):
     """
-    Écrit les raccourcis dans shortcuts.vdf.
-    Retourne le nombre de jeux ajoutés et la liste des (appname, appid) créés.
+    Write the shortcuts to shortcuts.vdf.
+    Returns the number of games added and the list of (appname, index_key) written.
     """
     config_dir = os.path.join(user_dir, "config")
     os.makedirs(config_dir, exist_ok=True)
     shortcuts_file = os.path.join(config_dir, "shortcuts.vdf")
 
-    # Créer le fichier s'il n'existe pas
+    # Create the file if it does not exist
     if not os.path.exists(shortcuts_file):
         empty_vdf = write_binary_vdf({"shortcuts": {}})
         with open(shortcuts_file, "wb") as f:
@@ -110,9 +110,9 @@ def write_shortcuts(user_dir, selected_games, all_games, flatpak_id):
 
     # Backup
     backup_path = backup_file(shortcuts_file)
-    print(f"[*] Sauvegarde : {backup_path}")
+    print(f"[*] Backup: {backup_path}")
 
-    # Lire
+    # Read
     with open(shortcuts_file, "rb") as f:
         data = f.read()
 
@@ -122,11 +122,11 @@ def write_shortcuts(user_dir, selected_games, all_games, flatpak_id):
 
     shortcuts = vdf["shortcuts"]
 
-    # Trouver le prochain index
+    # Find the next free index
     existing_indices = [int(k) for k in shortcuts.keys() if k.isdigit()]
     next_idx = max(existing_indices) + 1 if existing_indices else 0
 
-    # Index des raccourcis GFN existants par cmsId
+    # Existing GFN shortcuts indexed by cmsId
     existing_gfn = {}
     for idx, shortcut in shortcuts.items():
         launch_opts = shortcut.get("LaunchOptions", "")
@@ -146,28 +146,28 @@ def write_shortcuts(user_dir, selected_games, all_games, flatpak_id):
         exe = '"/usr/bin/flatpak"'
         launch_options = _build_launch_options(cms_id, info, flatpak_id)
 
-        # Générer un AppID déterministe via CRC32
+        # Generate a deterministic AppID via CRC32
         appid = generate_shortcut_appid(exe, app_name)
 
         if cms_id in existing_gfn:
-            # Mise à jour
+            # Update
             idx = existing_gfn[cms_id]
             shortcuts[idx]["AppName"] = app_name
             shortcuts[idx]["Exe"] = exe
             shortcuts[idx]["StartDir"] = '"/usr/bin"'
             shortcuts[idx]["LaunchOptions"] = launch_options
             shortcuts[idx]["tags"] = {"0": "GeForce NOW"}
-            # Récupérer l'appid existant ou généré
+            # Keep the existing appid, or use the generated one
             existing_appid = shortcuts[idx].get("appid", 0)
             if existing_appid and existing_appid != 0:
                 appid_map[app_name] = existing_appid & 0xFFFFFFFF
             else:
                 shortcuts[idx]["appid"] = appid
                 appid_map[app_name] = appid
-            print(f"  [~] Mis à jour : {app_name}")
+            print(f"  [~] Updated: {app_name}")
             created_entries.append((app_name, idx))
         else:
-            # Nouveau raccourci
+            # New shortcut
             new_shortcut = {
                 "appid": appid,
                 "AppName": app_name,
@@ -190,17 +190,17 @@ def write_shortcuts(user_dir, selected_games, all_games, flatpak_id):
             idx_key = str(next_idx)
             shortcuts[idx_key] = new_shortcut
             appid_map[app_name] = appid
-            print(f"  [+] Ajouté : {app_name}")
+            print(f"  [+] Added: {app_name}")
             created_entries.append((app_name, idx_key))
             next_idx += 1
             added_count += 1
 
-    # Écrire
+    # Write
     binary_data = write_binary_vdf(vdf)
     with open(shortcuts_file, "wb") as f:
         f.write(binary_data)
 
-    print(f"\n[+] {added_count} nouveaux raccourcis ajoutés dans {shortcuts_file}")
+    print(f"\n[+] Added {added_count} new shortcut(s) to {shortcuts_file}")
 
     return added_count, created_entries, appid_map
 
@@ -209,37 +209,37 @@ def write_shortcuts(user_dir, selected_games, all_games, flatpak_id):
 
 def main():
     print("╔══════════════════════════════════════════════════╗")
-    print("║  GeForce NOW — Synchronisation Bibliothèque     ║")
+    print("║  GeForce NOW — Library Sync                     ║")
     print("╚══════════════════════════════════════════════════╝\n")
 
-    # ── Étape 0 : Détection du backend GFN ──
+    # ── Step 0: detect the GFN backend ──
     flatpak_id, cache_dir, backend_name = detect_gfn_backend()
     if not flatpak_id:
-        gui_error("Backend introuvable",
-                  "Aucune application GeForce NOW détectée.\n"
-                  "Installez le client officiel NVIDIA ou gfn-electron via Flatpak.")
+        gui_error("No backend found",
+                  "No GeForce NOW application detected.\n"
+                  "Install the official NVIDIA client or gfn-electron via Flatpak.")
         sys.exit(1)
-    print(f"[✓] Backend détecté : {backend_name}")
-    print(f"    Flatpak : {flatpak_id}\n")
+    print(f"[✓] Backend detected: {backend_name}")
+    print(f"    Flatpak: {flatpak_id}\n")
 
-    # ── Étape 1 : Extraction des jeux ──
-    print("[*] Scan du cache GFN...")
+    # ── Step 1: extract the games ──
+    print("[*] Scanning the GFN cache...")
     all_games = extract_games(flatpak_id)
     if not all_games:
-        gui_error("Aucun jeu trouvé",
-                  "Le cache GeForce NOW est vide.\n"
-                  "Ouvrez l'application GFN, connectez-vous, parcourez votre Bibliothèque,\n"
-                  "puis fermez-la et relancez ce script.")
+        gui_error("No games found",
+                  "The GeForce NOW cache is empty.\n"
+                  "Open the GFN app, sign in, browse your Library,\n"
+                  "then close it and run this script again.")
         sys.exit(1)
 
-    print(f"[✓] {len(all_games)} jeux trouvés.\n")
+    print(f"[✓] Found {len(all_games)} games.\n")
 
-    # ── Étape 2 : Détection du profil Steam actif ──
+    # ── Step 2: detect the active Steam profile ──
     user_dir, steam3_id = get_active_steam_user_dir()
     if not user_dir:
-        gui_error("Steam introuvable", "Aucun profil utilisateur Steam actif trouvé.")
+        gui_error("Steam not found", "No active Steam user profile found.")
         sys.exit(1)
-    print(f"[*] Profil Steam actif : {steam3_id}\n")
+    print(f"[*] Active Steam profile: {steam3_id}\n")
 
     already_synced = set()
     shortcuts_file = os.path.join(user_dir, "config", "shortcuts.vdf")
@@ -254,82 +254,82 @@ def main():
                     already_synced.add(found_id)
 
     if already_synced:
-        print(f"[*] {len(already_synced)} jeu(x) déjà synchronisé(s) dans Steam.\n")
+        print(f"[*] {len(already_synced)} game(s) already synced in Steam.\n")
 
-    # ── Étape 3 : Sélection par Store ──
+    # ── Step 3: pick stores ──
     by_store = group_games_by_store(all_games)
     store_counts = {store: len(games) for store, games in by_store.items()}
 
     selected_stores = gui_checklist_stores(store_counts)
     if not selected_stores:
-        gui_info("Annulé", "Aucun store sélectionné. Opération annulée.")
+        gui_info("Cancelled", "No store selected. Operation cancelled.")
         sys.exit(0)
 
-    # Filtrer les jeux par stores sélectionnés
+    # Keep only games from the selected stores
     filtered_by_store = {s: g for s, g in by_store.items() if s in selected_stores}
     total_filtered = sum(len(g) for g in filtered_by_store.values())
-    print(f"\n[✓] {len(selected_stores)} store(s) sélectionné(s) — {total_filtered} jeux.\n")
+    print(f"\n[✓] {len(selected_stores)} store(s) selected — {total_filtered} games.\n")
 
-    # ── Étape 4 : Sélection par Jeu ──
+    # ── Step 4: pick games ──
     selected_cms_ids = gui_checklist_games(filtered_by_store, already_synced)
     if not selected_cms_ids:
-        gui_info("Annulé", "Aucun jeu sélectionné. Opération annulée.")
+        gui_info("Cancelled", "No game selected. Operation cancelled.")
         sys.exit(0)
 
-    print(f"\n[✓] {len(selected_cms_ids)} jeu(x) sélectionné(s) pour la synchronisation.\n")
+    print(f"\n[✓] {len(selected_cms_ids)} game(s) selected for sync.\n")
 
-    # ── Étape 5 : Fermeture de Steam (obligatoire avant écriture) ──
+    # ── Step 5: close Steam (required before writing) ──
     steam_was_running = is_steam_running()
     if steam_was_running:
-        print("[*] Fermeture de Steam (nécessaire pour écrire shortcuts.vdf)...")
-        # Tentative d'arrêt propre
+        print("[*] Closing Steam (required to write shortcuts.vdf)...")
+        # Try a clean shutdown
         subprocess.run(["steam", "-shutdown"], capture_output=True, timeout=5)
         time.sleep(3)
-        # Forcer si Steam tourne toujours
+        # Force it if Steam is still running
         if is_steam_running():
             subprocess.run(["killall", "-9", "steam"], capture_output=True)
             time.sleep(2)
-        # Attendre la fin complète
+        # Wait until it has fully exited
         for _ in range(20):
             if not is_steam_running():
                 break
             time.sleep(0.5)
-        time.sleep(2)  # Laisser le filesystem se synchroniser
-        print("[✓] Steam fermé.\n")
+        time.sleep(2)  # Let the filesystem settle
+        print("[✓] Steam closed.\n")
 
-    # ── Étape 6 : Écriture des raccourcis ──
+    # ── Step 6: write the shortcuts ──
 
-    print(f"[*] Traitement du profil Steam : {steam3_id}")
+    print(f"[*] Processing Steam profile: {steam3_id}")
     total_added, all_created, all_appid_maps = write_shortcuts(
         user_dir, selected_cms_ids, all_games, flatpak_id
     )
 
-    # Vérification
+    # Verify
     shortcuts_path = os.path.join(user_dir, "config", "shortcuts.vdf")
     if os.path.exists(shortcuts_path):
         file_size = os.path.getsize(shortcuts_path)
-        print(f"[✓] Fichier vérifié : {shortcuts_path} ({file_size} octets)")
-        # Relire pour vérifier l'intégrité
+        print(f"[✓] File verified: {shortcuts_path} ({file_size} bytes)")
+        # Read it back to check integrity
         with open(shortcuts_path, "rb") as f:
             verify_data = f.read()
         verify_vdf = parse_binary_vdf(verify_data)
         if verify_vdf and "shortcuts" in verify_vdf:
             n = len(verify_vdf["shortcuts"])
-            print(f"[✓] {n} raccourci(s) total dans le fichier.")
+            print(f"[✓] {n} shortcut(s) in the file in total.")
         else:
-            print("[!] ATTENTION : Le fichier VDF semble corrompu après écriture !")
+            print("[!] WARNING: the VDF file looks corrupt after writing!")
     else:
-        print(f"[!] ATTENTION : Le fichier n'a pas été créé : {shortcuts_path}")
+        print(f"[!] WARNING: the file was not created: {shortcuts_path}")
 
-    # ── Étape 7 : Artworks natifs GFN ──
+    # ── Step 7: native GFN artwork ──
     if all_created:
-        print(f"\n[*] Récupération des artworks natifs GFN...")
+        print(f"\n[*] Fetching native GFN artwork...")
         native_count, _ = fetch_native_artworks(
             user_dir, all_created, all_appid_maps, all_games, flatpak_id
         )
-        print(f"[✓] {native_count} images récupérées.")
+        print(f"[✓] Fetched {native_count} images.")
 
-        # Patcher le champ 'icon' dans shortcuts.vdf avec l'image grid
+        # Fill the 'icon' field in shortcuts.vdf with the grid image
         grid_dir = get_grid_dir(user_dir)
         with open(shortcuts_path, "rb") as f:
             vdf_data = parse_binary_vdf(f.read())
@@ -338,7 +338,7 @@ def main():
             for _idx, sc in vdf_data["shortcuts"].items():
                 sc_appid = sc.get("appid", 0) & 0xFFFFFFFF
                 if not sc.get("icon"):
-                    # Chercher une image grid existante
+                    # Look for an existing grid image
                     for ext in [".jpg", ".png", ".webp"]:
                         icon_path = os.path.join(grid_dir, f"{sc_appid}{ext}")
                         if os.path.exists(icon_path):
@@ -348,25 +348,25 @@ def main():
             if patched:
                 with open(shortcuts_path, "wb") as f:
                     f.write(write_binary_vdf(vdf_data))
-                print(f"[✓] {patched} icône(s) ajoutée(s) dans shortcuts.vdf.\n")
+                print(f"[✓] Added {patched} icon(s) to shortcuts.vdf.\n")
             else:
                 print()
 
-    # ── Étape 8 : Résumé + Relancement de Steam ──
+    # ── Step 8: summary + restart Steam ──
     summary = (
-        f"Synchronisation terminée !\n\n"
-        f"• {len(selected_cms_ids)} jeux synchronisés\n"
-        f"• {total_added} nouveaux raccourcis ajoutés\n"
-        f"• Catégorie Steam : \"GeForce NOW\"\n\n"
-        f"Steam va être relancé."
+        f"Sync complete!\n\n"
+        f"• {len(selected_cms_ids)} games synced\n"
+        f"• {total_added} new shortcuts added\n"
+        f"• Steam category: \"GeForce NOW\"\n\n"
+        f"Steam will now restart."
     )
-    gui_info("Synchronisation terminée", summary)
+    gui_info("Sync complete", summary)
     print(f"\n{'='*50}")
     print(summary)
     print(f"{'='*50}\n")
 
-    # Relancer Steam et fermer le terminal
-    print("[*] Relancement de Steam...")
+    # Restart Steam and close the terminal
+    print("[*] Restarting Steam...")
     subprocess.Popen(
         ["steam"],
         stdout=subprocess.DEVNULL,
@@ -374,7 +374,7 @@ def main():
         start_new_session=True,
     )
     time.sleep(1)
-    # Fermer le terminal (kill du shell parent)
+    # Close the terminal (kill the parent shell)
     try:
         os.kill(os.getppid(), 15)  # SIGTERM
     except Exception:
