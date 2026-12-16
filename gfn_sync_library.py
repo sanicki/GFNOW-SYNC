@@ -28,7 +28,7 @@ import sys
 import gfn_config
 from gfn_common import (
     extract_games,
-    get_active_steam_user_dir,
+    find_active_steam_user,
     get_grid_dir,
     parse_binary_vdf,
     write_binary_vdf,
@@ -239,6 +239,8 @@ def main(argv=None):
                         help="print the shortcut diff for all owned games and write nothing")
     parser.add_argument("--all", action="store_true",
                         help="sync every owned game without the selection wizard")
+    parser.add_argument("--steam-user", metavar="ID",
+                        help="Steam profile to use (userdata folder number or SteamID64)")
     args = parser.parse_args(argv)
 
     print("╔══════════════════════════════════════════════════╗")
@@ -275,11 +277,16 @@ def main(argv=None):
     print(f"[✓] Found {len(all_games)} owned games.\n")
 
     # ── Step 2: detect the active Steam profile ──
-    user_dir, steam3_id = get_active_steam_user_dir()
+    user_dir, steam3_id, notes = find_active_steam_user(args.steam_user)
     if not user_dir:
-        gui_error("Steam not found", "No active Steam user profile found.")
+        print("[!] Steam profile lookup:")
+        for note in notes:
+            print(f"    - {note}")
+        gui_error("Steam not found",
+                  "No Steam user profile found (details in the terminal).\n"
+                  "If you know it, pass the userdata folder number with --steam-user.")
         return 1
-    print(f"[*] Active Steam profile: {steam3_id}\n")
+    print(f"[*] Steam profile: {steam3_id} ({notes[-1].split(': ', 1)[-1]})\n")
     shortcuts_file = os.path.join(user_dir, "config", "shortcuts.vdf")
     vdf, err = load_shortcuts(shortcuts_file)
     if err:

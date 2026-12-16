@@ -99,6 +99,7 @@ cd ~/gfn-sync
 python3 gfn_sync_library.py --dry-run  # Preview: print the shortcut diff, write nothing
 python3 gfn_sync_library.py            # Sync (interactive wizard)
 python3 gfn_sync_library.py --all      # Sync every owned game, no wizard
+python3 gfn_sync_library.py --steam-user 12345678  # Use this Steam profile (userdata folder number)
 python3 gfn_cleanup.py                 # Cleanup
 python3 gfn_steam_input_fix.py         # Steam Input fix
 ```
@@ -191,6 +192,7 @@ gfn-sync/
 | *"gfn-electron not found"* | `flatpak install flathub io.github.hmlendea.geforcenow-electron` |
 | *"No games found"* | Open gfn-electron, open the **Library** tab and scroll through it, close it, retry. Check your stores are linked in GFN |
 | *Fewer games than in GFN* | Only the games in gfn-electron's cache are found; scroll the whole Library in gfn-electron, then re-sync |
+| *"Steam not found"* | The terminal lists the Steam folders and profiles it checked. Pass your profile with `--steam-user <number>` (the folder name under `userdata/`) |
 | *"Steam is still running"* | Exit Steam completely (in Game Mode: switch to Desktop Mode and quit Steam), then retry |
 | *Shortcuts don't appear in Steam* | Restart Steam. Compare `shortcuts.vdf` with the `shortcuts.vdf.gfnsync-*.bak` backup next to it |
 | *A game opens the GFN home page instead of the game* | The cmsId may have changed; re-sync to refresh the launch options |

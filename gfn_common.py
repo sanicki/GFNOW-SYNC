@@ -37,72 +37,153 @@ CONFIG_DIR = os.path.expanduser("~/.config/gfn-sync")
 # ──────────────────────────────────────────────
 # Steam paths
 # ──────────────────────────────────────────────
+STEAM3_OFFSET = 76561197960265728
+
+# Native Steam (SteamOS, most distros) and Flatpak Steam.
+STEAM_ROOT_CANDIDATES = [
+    "~/.local/share/Steam",
+    "~/.steam/steam",
+    "~/.steam/root",
+    "~/.var/app/com.valvesoftware.Steam/.local/share/Steam",
+    "~/.var/app/com.valvesoftware.Steam/data/Steam",
+]
+
+
+def get_steam_roots():
+    """Existing Steam root directories, de-duplicated through symlinks."""
+    roots, seen = [], set()
+    for cand in STEAM_ROOT_CANDIDATES:
+        path = os.path.expanduser(cand)
+        if not os.path.isdir(os.path.join(path, "userdata")):
+            continue
+        real = os.path.realpath(path)
+        if real not in seen:
+            seen.add(real)
+            roots.append(path)
+    return roots
+
+
 def get_steam_user_dirs():
-    """Return the list of Steam user directories."""
-    candidates = [
-        os.path.expanduser("~/.steam/steam/userdata"),
-        os.path.expanduser("~/.local/share/Steam/userdata"),
-    ]
-    for steam_dir in candidates:
-        if os.path.exists(steam_dir):
-            return [
-                os.path.join(steam_dir, d)
-                for d in os.listdir(steam_dir)
-                if d.isdigit()
-            ]
-    return []
+    """Return every Steam user directory (userdata/<steam3 id>, id 0 excluded)."""
+    dirs = []
+    for root in get_steam_roots():
+        userdata = os.path.join(root, "userdata")
+        for d in sorted(os.listdir(userdata)):
+            if d.isdigit() and d != "0" and os.path.isdir(os.path.join(userdata, d)):
+                dirs.append(os.path.join(userdata, d))
+    return dirs
 
 
-def get_active_steam_user_dir():
+def parse_text_vdf(text):
+    """Minimal text VDF parser (loginusers.vdf): nested dicts of strings."""
+    tokens = re.findall(r'"((?:[^"\\]|\\.)*)"|([{}])', text)
+    pos = 0
+
+    def parse_obj():
+        nonlocal pos
+        obj = {}
+        while pos < len(tokens):
+            string, brace = tokens[pos]
+            pos += 1
+            if brace == "}":
+                return obj
+            if brace == "{":
+                continue
+            key = string
+            if pos < len(tokens) and tokens[pos][1] == "{":
+                pos += 1
+                obj[key] = parse_obj()
+            elif pos < len(tokens):
+                obj[key] = tokens[pos][0]
+                pos += 1
+        return obj
+
+    return parse_obj()
+
+
+def _dir_last_used(user_dir):
+    times = []
+    for name in ("localconfig.vdf", "shortcuts.vdf"):
+        try:
+            times.append(os.path.getmtime(os.path.join(user_dir, "config", name)))
+        except OSError:
+            pass
+    return max(times, default=0)
+
+
+def find_active_steam_user(override=None):
     """
-    Return the active Steam profile directory (MostRecent=1).
-    Parses loginusers.vdf to find the active SteamID64,
-    then computes the matching Steam3 ID.
-    Returns (user_dir, steam3_id) or (None, None).
+    Find the Steam profile to sync into.
+
+    Order: explicit override (steam3 id or SteamID64) -> loginusers.vdf
+    (MostRecent=1, else newest Timestamp) -> the only profile folder -> the
+    most recently used profile folder.
+    Returns (user_dir, steam3_id, explanation_lines).
     """
-    STEAM3_OFFSET = 76561197960265728
+    notes = []
+    roots = get_steam_roots()
+    notes.append("Steam roots with userdata/: " + (", ".join(roots) or "none"))
+    user_dirs = get_steam_user_dirs()
+    by_id = {os.path.basename(d): d for d in user_dirs}
+    notes.append("profile folders: " + (", ".join(sorted(by_id)) or "none"))
 
-    config_candidates = [
-        os.path.expanduser("~/.steam/steam/config/loginusers.vdf"),
-        os.path.expanduser("~/.local/share/Steam/config/loginusers.vdf"),
-    ]
+    def pick(steam3, why):
+        if steam3 in by_id:
+            notes.append(f"chose {steam3}: {why}")
+            return by_id[steam3], steam3, notes
+        notes.append(f"{why}, but userdata/{steam3} does not exist")
+        return None
 
-    active_steam64 = None
-    for config_path in config_candidates:
-        if not os.path.exists(config_path):
+    if override:
+        sid = str(override).strip()
+        if sid.isdigit() and int(sid) > STEAM3_OFFSET:
+            sid = str(int(sid) - STEAM3_OFFSET)
+        found = pick(sid, "given with --steam-user")
+        return found if found else (None, None, notes)
+
+    for root in roots:
+        path = os.path.join(root, "config", "loginusers.vdf")
+        if not os.path.isfile(path):
+            notes.append(f"no {path}")
             continue
         try:
-            with open(config_path, "r") as f:
-                content = f.read()
-
-            # Simple parse: look for a SteamID64 followed by MostRecent=1
-            current_id = None
-            for line in content.splitlines():
-                stripped = line.strip().strip('"')
-                # Line holding a SteamID64 (17 digits)
-                if stripped.isdigit() and len(stripped) >= 17:
-                    current_id = stripped
-                elif "MostRecent" in line and '"1"' in line and current_id:
-                    active_steam64 = int(current_id)
-                    break
-        except Exception:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                users = parse_text_vdf(f.read())
+            users = next((v for k, v in users.items() if k.lower() == "users"), {})
+        except Exception as e:
+            notes.append(f"could not parse {path}: {e}")
             continue
+        accounts = []
+        for sid64, info in users.items():
+            if not (sid64.isdigit() and isinstance(info, dict)):
+                continue
+            lower = {k.lower(): v for k, v in info.items()}
+            ts = lower.get("timestamp", "0")
+            accounts.append((lower.get("mostrecent") == "1",
+                             int(ts) if ts.isdigit() else 0, int(sid64)))
+        notes.append(f"{path}: {len(accounts)} account(s), "
+                     f"{sum(1 for a in accounts if a[0])} marked MostRecent")
+        for _recent, _ts, sid64 in sorted(accounts, reverse=True):
+            found = pick(str(sid64 - STEAM3_OFFSET), "loginusers.vdf (MostRecent, then newest Timestamp)")
+            if found:
+                return found
 
-    if not active_steam64:
-        return None, None
+    if len(user_dirs) == 1:
+        found = pick(os.path.basename(user_dirs[0]), "the only profile folder")
+        if found:
+            return found
+    if user_dirs:
+        newest = max(user_dirs, key=_dir_last_used)
+        found = pick(os.path.basename(newest), "most recently used profile folder")
+        if found:
+            return found
+    return None, None, notes
 
-    steam3_id = str(active_steam64 - STEAM3_OFFSET)
 
-    userdata_candidates = [
-        os.path.expanduser("~/.steam/steam/userdata"),
-        os.path.expanduser("~/.local/share/Steam/userdata"),
-    ]
-    for userdata_dir in userdata_candidates:
-        user_dir = os.path.join(userdata_dir, steam3_id)
-        if os.path.exists(user_dir):
-            return user_dir, steam3_id
-
-    return None, None
+def get_active_steam_user_dir(override=None):
+    """Return (user_dir, steam3_id) for the active Steam profile, or (None, None)."""
+    user_dir, steam3, _notes = find_active_steam_user(override)
+    return user_dir, steam3
 
 
 def get_grid_dir(user_dir):
