@@ -2,39 +2,42 @@
 
 # 🎮 GFN Sync
 
-**Automatically sync your GeForce NOW library to Steam on SteamOS.**
+**Automatically sync your GeForce NOW library to Steam on SteamOS and other Linux handhelds.**
 
-GFN games appear as non-Steam shortcuts in your Steam library, categorized under "GeForce NOW", and launch directly into the game via the official NVIDIA client.
-
-> [!IMPORTANT]
-> **This fork ([sanicki/GFNOW-SYNC](https://github.com/sanicki/GFNOW-SYNC)) is being moved to the community client [gfn-electron](https://github.com/hmlendea/gfn-electron).**
-> The goal is for gfn-electron (Flatpak `io.github.hmlendea.geforcenow-electron`) to become the only supported backend, with games launched via
-> `flatpak run <app-id> --direct-start <cmsId>`. That work is **in progress** on the `claude/blissful-fermat-h063o2` branch:
->
-> - ✅ **Phase 1:** read-only recon tool ([`tools/gfn_recon.py`](tools/gfn_recon.py)) that finds where gfn-electron stores your library
-> - ⏳ **Phase 2:** new library extraction and `--direct-start` launching, based on the recon report from a real install
-> - ⏳ **Phase 3:** verification on a Steam Deck, then removal of the official-client code paths
->
-> Until Phase 2 lands, the sync code below still behaves as in upstream v1.0 (official NVIDIA client). The interface is now fully in English.
-> See [Development](#-development) for how to help with the recon step.
+GFN games appear as non-Steam shortcuts in your Steam library, categorized under "GeForce NOW", and launch straight into the stream through the community client [**gfn-electron**](https://github.com/hmlendea/gfn-electron).
 
 [![SteamOS](https://img.shields.io/badge/SteamOS-compatible-1b2838?logo=steam&logoColor=white)](https://store.steampowered.com/steamos)
 [![Python 3](https://img.shields.io/badge/Python-3.x-3776ab?logo=python&logoColor=white)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-None-brightgreen)]()
 
+> [!IMPORTANT]
+> **This fork ([sanicki/GFNOW-SYNC](https://github.com/sanicki/GFNOW-SYNC)) uses gfn-electron as its only backend**
+> (Flatpak `io.github.hmlendea.geforcenow-electron`). NVIDIA's official client is no longer supported. The work lives on the
+> `claude/blissful-fermat-h063o2` branch:
+>
+> - ✅ **Phase 1:** read-only recon tool ([`tools/gfn_recon.py`](tools/gfn_recon.py)), run on a real gfn-electron 3.1.1 install
+> - ✅ **Phase 2:** library extraction from gfn-electron's cache, `--direct-start` launching, `--dry-run`
+> - ⏳ **Phase 3:** automated tests pass; verification on a real device (Game Mode launch, artwork, cleanup) is pending
+>
+> Upstream release archives ([supernebuleux/GFNOW-SYNC](https://github.com/supernebuleux/GFNOW-SYNC/releases)) are the older
+> official-client version.
+
 ---
 
 ## ✨ Features
 
-- 🔍 **Auto-detection** of GeForce NOW clients (official NVIDIA Flatpak + community Electron clients)
-- 📚 **Library extraction** from GFN's CacheStorage (official) and LevelDB (community)
-- 🎯 **Smart selection** — 2-step wizard: filter by store (Steam, Epic, Ubisoft...), then pick individual games
-- 🚀 **Direct launch** — games start directly in GeForce NOW via `--url-route` (no extra clicks)
-- 🖼️ **Native artworks** — game covers, heroes & logos extracted directly from the GFN cache and NVIDIA CDN (no API key needed)
+- 🔍 **Auto-detection** of the gfn-electron Flatpak (newest app ID first, older IDs as fallback)
+- 📚 **Library extraction** from gfn-electron's own cache: only games you own, read offline
+- 🎯 **Smart selection** — 2-step wizard: filter by store (Steam, Epic, Battle.net, Ubisoft...), then pick individual games
+- 🚀 **Direct launch** — `flatpak run <app-id> --direct-start <cmsId>` opens the game's stream directly
+- 🧪 **Dry run** — `--dry-run` shows exactly which shortcuts would be added or changed, and writes nothing
+- 🖼️ **Native artworks** — covers, heroes & logos from gfn-electron's cache, with NVIDIA's CDN as fallback (no API key)
 - 🏷️ **Categorized** — all shortcuts tagged "GeForce NOW" for easy filtering in Steam
-- 🧹 **Cleanup tool** — selectively remove GFN shortcuts and their artworks
-- 🎮 **Steam Input fix** — enables controller passthrough for special peripherals (Yoke, HOTAS...)
+- 🔁 **Idempotent** — re-running updates existing shortcuts; no duplicates
+- 🧹 **Cleanup tool** — selectively remove GFN game shortcuts and their artwork
+- 🎮 **Steam Input fix** — controller passthrough for special peripherals (Yoke, HOTAS...)
+- 🛡️ **Safe writes** — refuses to write while Steam runs, timestamped backup of `shortcuts.vdf` on every write
 - 🖥️ **GUI + Terminal** — native KDE dialogs (kdialog) with full terminal fallback
 - 📦 **Zero dependencies** — pure Python 3 stdlib, no `pip install` required
 
@@ -42,17 +45,14 @@ GFN games appear as non-Steam shortcuts in your Steam library, categorized under
 
 ## 📦 Installation
 
-### Option A — Direct download (no commands)
+```bash
+git clone https://github.com/sanicki/GFNOW-SYNC.git
+cd GFNOW-SYNC
+git checkout claude/blissful-fermat-h063o2
+bash install.sh
+```
 
-> [!NOTE]
-> Release archives come from upstream ([supernebuleux/GFNOW-SYNC](https://github.com/supernebuleux/GFNOW-SYNC/releases)) and target the official NVIDIA client.
-> They do **not** include this fork's gfn-electron work; use Option B for that.
-
-1. Go to [**Releases**](https://github.com/supernebuleux/GFNOW-SYNC/releases) and download `GFNOW-SYNC.tar.gz`
-2. **Right-click** the file → **Extract here** (KDE's Ark extractor creates a `gfn-sync/` folder)
-3. Open the `gfn-sync/` folder
-4. **Double-click** **`Install GFN Sync`** (the terminal icon)
-5. The installer runs in Konsole. Done ✅
+The installer copies the files to `~/gfn-sync/` and adds a **"GFN Sync"** entry to the app menu.
 
 > [!TIP]
 > **Where to find the app after installing**
@@ -63,15 +63,6 @@ GFN games appear as non-Steam shortcuts in your Steam library, categorized under
 > #### Game Mode
 > The app does not appear in Game Mode. Run it from **Desktop Mode**, then switch back to Game Mode: your GFN games will be in your Steam library under the **"GeForce NOW"** category.
 
-### Option B — With Git (this fork)
-
-```bash
-git clone https://github.com/sanicki/GFNOW-SYNC.git
-cd GFNOW-SYNC
-git checkout claude/blissful-fermat-h063o2   # gfn-electron work in progress
-bash install.sh
-```
-
 ---
 
 ## 📋 Prerequisites
@@ -79,13 +70,13 @@ bash install.sh
 | Requirement | How to check | If missing |
 |---|---|---|
 | **Python 3** | `python3 --version` | Pre-installed on SteamOS |
-| **GeForce NOW** (Flatpak) | `flatpak list \| grep -i geforce` | Today: the official client from [nvidia.com](https://www.nvidia.com/geforce-now/download/). Target backend: `flatpak install flathub io.github.hmlendea.geforcenow-electron` |
-| **GFN account signed in** | Open the GFN app and verify | Sign in and link your stores |
-| **GFN library cached** | Browse "Library" tab in GFN app | Scroll through your games to cache them locally |
+| **gfn-electron** (Flatpak) | `flatpak list --app \| grep -i geforce` | `flatpak install flathub io.github.hmlendea.geforcenow-electron` |
+| **Signed in to GeForce NOW** | Open gfn-electron and check | Sign in and link your stores |
+| **Library cached** | Open the **Library** tab in gfn-electron | Scroll through your games so they are cached locally, then close gfn-electron |
 
 > [!CAUTION]
-> **Close Steam AND GeForce NOW** before running the sync script.
-> Steam overwrites `shortcuts.vdf` when it closes — if Steam is running, your changes will be lost.
+> **Close Steam** before syncing. Steam rewrites `shortcuts.vdf` when it exits, so GFN Sync will not write while Steam is
+> running. It offers to ask Steam to exit cleanly, and stops without writing if Steam is still running.
 
 ---
 
@@ -95,31 +86,31 @@ bash install.sh
 
 After installation, open the **KDE app menu** (bottom-left corner) and search for **"GFN Sync"**.
 
-A menu will appear with three options:
-
 | Option | Description |
 |---|---|
 | 🔄 **Sync Library** | Interactive wizard to add GFN games to Steam |
-| 🧹 **Cleanup** | Remove GFN shortcuts from Steam |
+| 🧹 **Cleanup** | Remove GFN game shortcuts from Steam |
 | 🎮 **Fix Steam Input** | Enable controller passthrough (Yoke, HOTAS...) |
 
 ### From the terminal
 
 ```bash
 cd ~/gfn-sync
-python3 gfn_sync_library.py   # Sync
-python3 gfn_cleanup.py         # Cleanup
-python3 gfn_steam_input_fix.py # Steam Input fix
+python3 gfn_sync_library.py --dry-run  # Preview: print the shortcut diff, write nothing
+python3 gfn_sync_library.py            # Sync (interactive wizard)
+python3 gfn_sync_library.py --all      # Sync every owned game, no wizard
+python3 gfn_cleanup.py                 # Cleanup
+python3 gfn_steam_input_fix.py         # Steam Input fix
 ```
 
 ### Sync wizard walkthrough
 
-1. Detects your GeForce NOW client
-2. Extracts your game library from the GFN cache
-3. Lets you filter by store (Steam, Epic, Ubisoft, Xbox, EA, GOG...)
+1. Detects the gfn-electron Flatpak and its data folder
+2. Reads your owned games from gfn-electron's cache
+3. Lets you filter by store (Steam, Epic, Battle.net, Ubisoft, Xbox, EA, GOG...)
 4. Lets you pick individual games
-5. Closes Steam, writes the shortcuts, downloads artworks automatically
-6. Restarts Steam — your games are ready 🎮
+5. Shows the shortcut changes, checks that Steam is closed, backs up and writes `shortcuts.vdf`
+6. Adds artwork, then offers to start Steam — your games are ready 🎮
 
 ---
 
@@ -127,44 +118,43 @@ python3 gfn_steam_input_fix.py # Steam Input fix
 
 ### Game Extraction
 
-*(Current upstream behavior; being replaced for gfn-electron in Phase 2.)*
-
-The official GeForce NOW client stores your library in the **CacheStorage** of its Service Worker (CEF engine):
+gfn-electron hosts NVIDIA's GeForce NOW web app. The app's service worker caches its GraphQL responses
+(`https://apps.gxn.nvidia.com/graphql`) in Chromium's CacheStorage, inside the Flatpak's data folder:
 
 ```
-~/.var/app/com.nvidia.geforcenow/.local/state/NVIDIA/GeForceNOW/
-  CefCache/Default/Service Worker/CacheStorage/
+~/.var/app/io.github.hmlendea.geforcenow-electron/config/GeForce NOW/
+  Service Worker/CacheStorage/
 ```
 
-GFN Sync scans these binary files, extracts JSON game data, and filters for games with `"selected": true` (= in your library).
-
-### Native Artworks (zero API key)
-
-Game covers are retrieved automatically in two stages:
-
-1. **Local cache extraction** — images are carved directly from the Chromium Simple Cache binary files (100% offline)
-2. **NVIDIA CDN download** — image URLs extracted from the GFN data are fetched from NVIDIA's servers (free, no account needed)
-
-No SteamGridDB API key, no developer account — it just works.
+GFN Sync reads those cache entries (Chromium Simple Cache format) and parses the JSON. Each game has a list of
+`variants`, one per store; a variant's `id` is its **cmsId**, and the variant you own and launch has
+`gfn.library.selected == true`. When a game appears in several cached responses, the newest one wins.
 
 ### Direct Launch
 
-Games are launched using a method discovered via reverse-engineering:
+gfn-electron accepts `--direct-start <cmsId>` (digits only) and opens
+`https://play.geforcenow.com/mall/#/streamer?launchSource=GeForceNOW&cmsId=<cmsId>`. Its Flatpak start script passes
+arguments through, so each shortcut is:
 
-```bash
-flatpak run --command=sh com.nvidia.geforcenow -c \
-  "/app/cef/GeForceNOW --url-route='#?cmsId=XXX&launchSource=External&shortName=YYY&parentGameId=ZZZ'"
-```
+| Field | Value |
+|---|---|
+| `Exe` | `"/usr/bin/flatpak"` |
+| `StartDir` | `"/usr/bin"` |
+| `LaunchOptions` | `run <app-id> --direct-start <cmsId>` |
+| `FlatpakAppID` | `<app-id>` (detected at runtime) |
+| `tags` | `GeForce NOW` |
 
-> **Note:** `--direct-start` (the documented method) does NOT work with the official Flatpak.
+### Native Artworks (zero API key)
 
-**gfn-electron (target backend):** gfn-electron's own launch contract is `--direct-start <cmsId>` with a numeric `cmsId`, which it turns into
-`https://play.geforcenow.com/mall/#/streamer?launchSource=GeForceNOW&cmsId=<cmsId>`. Its Flatpak start script passes arguments through, so the
-shortcuts will use `Exe=/usr/bin/flatpak`, `LaunchOptions=run <app-id> --direct-start <cmsId>` and `FlatpakAppID=<app-id>`, with the app ID detected at runtime.
+1. **Local cache** — images are carved from gfn-electron's HTTP cache (`Cache/Cache_Data`, Chromium Simple Cache), fully offline
+2. **NVIDIA CDN** — any image not in the cache is downloaded from the URLs in the library data (free, no account)
 
 ### Steam Integration
 
-Shortcuts are written to `shortcuts.vdf` using **signed int32** encoding (critical — unsigned int32 causes Steam to reject the file). The bundled `vdf/` module handles this correctly with zero external dependencies.
+Shortcuts are written to `shortcuts.vdf` using **signed int32** appids (unsigned values make Steam reject the file),
+through the bundled `vdf/` module. Existing GFN Sync shortcuts are found by their **GeForce NOW tag + `--direct-start <digits>`**,
+so re-syncing updates them in place; other shortcuts, including a plain gfn-electron launcher, are never modified.
+Steam spells some keys differently on different systems (`AppName` / `appname`), so keys are matched case-insensitively.
 
 ---
 
@@ -172,21 +162,21 @@ Shortcuts are written to `shortcuts.vdf` using **signed int32** encoding (critic
 
 ```
 gfn-sync/
-├── gfn_common.py            # Shared backend: extraction, VDF, GUI, Steam management
-├── gfn_sync_library.py      # Main sync wizard
+├── gfn_config.py            # Backend config: Flatpak IDs, data folder names, paths
+├── gfn_common.py            # Shared backend: extraction, cache parser, VDF, GUI, Steam checks
+├── gfn_sync_library.py      # Main sync wizard (--dry-run, --all)
 ├── gfn_cleanup.py           # Shortcut removal tool
 ├── gfn_steam_input_fix.py   # Controller passthrough fix
 ├── gfn-sync.sh              # Bash launcher menu
 ├── gfn-sync.desktop         # KDE app menu entry
-├── install.sh               # SteamOS installer
+├── install.sh               # Installer
 ├── Install GFN Sync.desktop # Double-click installer (for archives)
 ├── vdf/                     # Embedded binary VDF module (zero dependencies)
 │   ├── __init__.py
 │   └── vdict.py
 ├── tools/
-│   └── gfn_recon.py         # Read-only gfn-electron storage recon (dev/diagnostics)
-├── tests/                   # pytest suite (dev-only, not installed)
-│   └── test_recon.py
+│   └── gfn_recon.py         # Read-only gfn-electron storage recon (diagnostics)
+├── tests/                   # pytest suite and fixtures (dev-only, not installed)
 ├── LICENSE                  # MIT License
 └── README.md
 ```
@@ -198,10 +188,14 @@ gfn-sync/
 | Problem | Solution |
 |---|---|
 | *"GFN Sync" doesn't appear in menu* | Run `chmod +x ~/.local/share/applications/gfn-sync.desktop` then log out/in, or search "GFN" in the KDE menu |
-| *"GeForce NOW cache not found"* | Open GFN app, browse your Library tab, close it, retry |
-| *"No games found"* | Check that your stores are linked in GFN (Settings → Connections) |
-| *Shortcuts don't appear in Steam* | Make sure Steam was closed before running the script. Restart Steam |
-| *Missing game artwork* | Artworks are downloaded automatically from GFN cache/CDN. If some are missing, you can add custom images manually in `~/.steam/steam/userdata/<id>/config/grid/` |
+| *"gfn-electron not found"* | `flatpak install flathub io.github.hmlendea.geforcenow-electron` |
+| *"No games found"* | Open gfn-electron, open the **Library** tab and scroll through it, close it, retry. Check your stores are linked in GFN |
+| *Fewer games than in GFN* | Only the games in gfn-electron's cache are found; scroll the whole Library in gfn-electron, then re-sync |
+| *"Steam is still running"* | Exit Steam completely (in Game Mode: switch to Desktop Mode and quit Steam), then retry |
+| *Shortcuts don't appear in Steam* | Restart Steam. Compare `shortcuts.vdf` with the `shortcuts.vdf.gfnsync-*.bak` backup next to it |
+| *A game opens the GFN home page instead of the game* | The cmsId may have changed; re-sync to refresh the launch options |
+| *Custom launch wrappers* | Some distributions wrap Flatpak launchers (e.g. `pocknix-game-launch %command%`). GFN Sync shortcuts call `flatpak run` directly; if a game will not start from Game Mode, report it |
+| *Missing game artwork* | Artwork comes from the cache or NVIDIA's CDN. You can add images manually in `~/.steam/steam/userdata/<id>/config/grid/` |
 | *Controller not working in GFN* | Run `gfn_steam_input_fix.py`, then configure the controller mapping in Steam's controller settings for the game |
 | *"Permission denied"* | Run `chmod +x ~/gfn-sync/*.py ~/gfn-sync/gfn-sync.sh` |
 | *kdialog not available* | Normal on non-KDE systems. The terminal fallback works identically |
@@ -211,9 +205,11 @@ gfn-sync/
 ## 🔄 Re-syncing
 
 The sync script is **idempotent** — run it as many times as you want:
-- Existing games are **updated** (no duplicates)
+- Existing games are **updated** (matched by tag + cmsId, no duplicates)
 - New games are **added**
-- Removed games stay as shortcuts (use `gfn_cleanup.py` to remove them)
+- Games you no longer own stay as shortcuts (use `gfn_cleanup.py` to remove them)
+
+Run `--dry-run` first to see exactly what will change.
 
 ---
 
@@ -221,10 +217,9 @@ The sync script is **idempotent** — run it as many times as you want:
 
 | Version | Status | Highlights |
 |---|---|---|
-| **v1.0** | ✅ Done | Full sync, direct launch, interactive wizard, installer |
-| **v1.1** | ✅ Done | Native artworks (zero API key), double-click installer |
-| **v1.2** | 🔜 Next | Game Mode launcher, incremental sync, uninstaller |
-| **v2.0** (this fork) | 🚧 In progress | gfn-electron as the only backend, `--direct-start` launch, dry-run mode, English UI ✅ |
+| **v1.0** | ✅ Done (upstream) | Full sync, direct launch, interactive wizard, installer |
+| **v1.1** | ✅ Done (upstream) | Native artworks (zero API key), double-click installer |
+| **v2.0** (this fork) | 🚧 Device testing | gfn-electron as the only backend, `--direct-start` launch, dry run, English UI |
 
 ---
 
@@ -237,19 +232,24 @@ python3 -m pip install pytest
 python3 -m pytest -q
 ```
 
-### gfn-electron recon (Phase 1)
+The tests use fixtures built from a real (redacted) recon report: owned-game extraction, exact launch strings,
+idempotent re-sync, cleanup leaving other shortcuts alone, a byte-identical `shortcuts.vdf` round trip, dry run
+writing nothing, and refusal to write while Steam runs.
 
-[`tools/gfn_recon.py`](tools/gfn_recon.py) is a read-only, stdlib-only diagnostic you run on the machine where gfn-electron is installed and signed in.
-It finds the gfn-electron Flatpak and its Electron data directory, decodes the Chromium stores (Service Worker CacheStorage, IndexedDB,
-Local Storage, HTTP cache), lists the owned games and the field that marks ownership, and writes a redacted report capped at about 50 KB:
+### gfn-electron recon
+
+[`tools/gfn_recon.py`](tools/gfn_recon.py) is a read-only, stdlib-only diagnostic for the machine where gfn-electron is
+installed and signed in. It finds the Flatpak and its data folder, decodes the Chromium stores (CacheStorage, IndexedDB,
+Local Storage, HTTP cache), lists the owned games and the ownership field, and writes a redacted report of about 50 KB at most:
 
 ```bash
 # Browse your Library in gfn-electron first, then close it
 python3 tools/gfn_recon.py        # writes ./gfn_recon_report.txt
 ```
 
-It never opens credential stores (Cookies, Login Data, Web Data, Local State, Preferences, `Network/`), and it redacts e-mails, tokens,
-JWTs, URL query values and user identifiers. Skim the report before sharing it; `gfn_recon_report.txt` is git-ignored.
+It never opens credential stores (Cookies, Login Data, Web Data, Local State, Preferences, `Network/`), and it redacts
+e-mails, tokens, JWTs, URL query values and user/session identifiers. Skim the report before sharing it;
+`gfn_recon_report.txt` is git-ignored.
 
 ---
 
@@ -268,19 +268,23 @@ Contributions are welcome! Feel free to:
 ## 📄 License
 
 [MIT](LICENSE) — open source, simple, permissive. Forked from [supernebuleux/GFNOW-SYNC](https://github.com/supernebuleux/GFNOW-SYNC).
+gfn-electron is a separate project by Horațiu Mlendea, licensed GPL-3.0; GFN Sync only launches it and reads its cache.
 
 ---
 
 ## 🇫🇷 En français
 
-GFN Sync synchronise automatiquement ta bibliothèque GeForce NOW avec Steam sur SteamOS.
+GFN Sync synchronise automatiquement ta bibliothèque GeForce NOW avec Steam sur SteamOS et d'autres consoles portables Linux.
 Tes jeux GFN apparaissent comme raccourcis non-Steam, catégorisés « GeForce NOW », et se lancent directement dans le jeu.
 
-**Ce fork** ([sanicki/GFNOW-SYNC](https://github.com/sanicki/GFNOW-SYNC)) passe au client communautaire [gfn-electron](https://github.com/hmlendea/gfn-electron) (Flatpak `io.github.hmlendea.geforcenow-electron`), qui deviendra le seul client pris en charge, avec un lancement via `--direct-start <cmsId>`. Ce travail est en cours sur la branche `claude/blissful-fermat-h063o2` : l'outil de diagnostic en lecture seule `tools/gfn_recon.py` est prêt ; l'extraction de la bibliothèque et le lancement gfn-electron arrivent ensuite. En attendant, le code de synchronisation fonctionne encore comme la v1.0 d'origine (client officiel NVIDIA). L'interface de l'application est désormais entièrement en anglais.
+**Ce fork** ([sanicki/GFNOW-SYNC](https://github.com/sanicki/GFNOW-SYNC)) utilise uniquement le client communautaire
+[gfn-electron](https://github.com/hmlendea/gfn-electron) (Flatpak `io.github.hmlendea.geforcenow-electron`) ; le client officiel NVIDIA
+n'est plus pris en charge. Chaque jeu se lance avec `flatpak run <app-id> --direct-start <cmsId>`. La bibliothèque est lue dans le cache
+de gfn-electron (seulement les jeux que tu possèdes). Les tests automatiques passent ; la vérification sur un vrai appareil est en cours.
 
-**Installation sans ligne de commande (version d'origine, client officiel) :** télécharge l'archive depuis [Releases](https://github.com/supernebuleux/GFNOW-SYNC/releases), extrais, double-clique sur « Install GFN Sync ». Ensuite, cherche « GFN Sync » dans le menu KDE (coin bas-gauche).
-
-**Installation de ce fork :** `git clone https://github.com/sanicki/GFNOW-SYNC.git`, puis `git checkout claude/blissful-fermat-h063o2` et `bash install.sh`.
+**Installation :** `git clone https://github.com/sanicki/GFNOW-SYNC.git`, puis `git checkout claude/blissful-fermat-h063o2` et `bash install.sh`.
+Ouvre gfn-electron, parcours ta Bibliothèque, ferme-le, ferme Steam, puis lance « GFN Sync » depuis le menu KDE.
+`python3 gfn_sync_library.py --dry-run` affiche les changements sans rien écrire. L'interface de l'application est en anglais.
 
 ---
 
