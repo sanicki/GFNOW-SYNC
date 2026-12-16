@@ -14,4 +14,5 @@ build/
 
 # Recon output may contain personal library data
 gfn_recon_report.txt
+steam_collections_report.txt
 .pytest_cache/

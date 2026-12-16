@@ -4,7 +4,7 @@
 
 **Automatically sync your GeForce NOW library to Steam on SteamOS and other Linux handhelds.**
 
-GFN games appear as non-Steam shortcuts in your Steam library, categorized under "GeForce NOW", and launch straight into the stream through the community client [**gfn-electron**](https://github.com/hmlendea/gfn-electron).
+GFN games appear as non-Steam shortcuts in your Steam library and launch straight into the stream through the community client [**gfn-electron**](https://github.com/hmlendea/gfn-electron).
 
 [![SteamOS](https://img.shields.io/badge/SteamOS-compatible-1b2838?logo=steam&logoColor=white)](https://store.steampowered.com/steamos)
 [![Python 3](https://img.shields.io/badge/Python-3.x-3776ab?logo=python&logoColor=white)](https://python.org)
@@ -33,7 +33,7 @@ GFN games appear as non-Steam shortcuts in your Steam library, categorized under
 - 🚀 **Direct launch** — `flatpak run <app-id> --direct-start <cmsId>` opens the game's stream directly
 - 🧪 **Dry run** — `--dry-run` shows exactly which shortcuts would be added or changed, and writes nothing
 - 🖼️ **Native artworks** — covers, heroes & logos from gfn-electron's cache, with NVIDIA's CDN as fallback (no API key)
-- 🏷️ **Categorized** — all shortcuts tagged "GeForce NOW" for easy filtering in Steam
+- 🏷️ **Tagged** — every shortcut carries a "GeForce NOW" tag in `shortcuts.vdf`, which GFN Sync uses to find its own shortcuts. Current Steam clients do **not** show that tag as a collection or filter: the games appear under **Non-Steam**. A real "GeForce NOW" collection is planned (see Roadmap)
 - 🔁 **Idempotent** — re-running updates existing shortcuts; no duplicates
 - 🧹 **Cleanup tool** — selectively remove GFN game shortcuts and their artwork
 - 🎮 **Steam Input fix** — controller passthrough for special peripherals (Yoke, HOTAS...)
@@ -62,7 +62,7 @@ The installer copies the files to `~/gfn-sync/` and adds a **"GFN Sync"** entry 
 > Open the **KDE menu** (bottom-left corner) → type **"GFN Sync"** in the search bar → click the app.
 >
 > #### Game Mode
-> The app does not appear in Game Mode. Run it from **Desktop Mode**, then switch back to Game Mode: your GFN games will be in your Steam library under the **"GeForce NOW"** category.
+> The app does not appear in Game Mode. Run it from **Desktop Mode**, then switch back to Game Mode: your GFN games will be in your Steam library under **Non-Steam**.
 
 ---
 
@@ -157,7 +157,7 @@ arguments through, so each shortcut is:
 | `StartDir` | `"/usr/bin"` |
 | `LaunchOptions` | `run <app-id> --direct-start <cmsId>` |
 | `FlatpakAppID` | `<app-id>` (detected at runtime) |
-| `tags` | `GeForce NOW` |
+| `tags` | `GeForce NOW` (GFN Sync's own marker; Steam no longer turns it into a collection, and tag filters such as TabMaster's match Steam store tags, not this field) |
 
 ### Native Artworks (zero API key)
 
@@ -191,6 +191,7 @@ gfn-sync/
 │   └── vdict.py
 ├── tools/
 │   ├── gfn_recon.py         # Read-only gfn-electron storage recon (diagnostics)
+│   ├── steam_collections_recon.py  # Read-only look at where Steam stores collections
 │   └── shortcuts_diff.py    # Field-level diff of two shortcuts.vdf files
 ├── tests/                   # pytest suite and fixtures (dev-only, not installed)
 ├── LICENSE                  # MIT License
@@ -237,7 +238,8 @@ Run `--dry-run` first to see exactly what will change.
 |---|---|---|
 | **v1.0** | ✅ Done (upstream) | Full sync, direct launch, interactive wizard, installer |
 | **v1.1** | ✅ Done (upstream) | Native artworks (zero API key), double-click installer |
-| **v2.0** (this fork) | 🚧 Device testing | gfn-electron as the only backend, `--direct-start` launch, dry run, English UI |
+| **v2.0** (this fork) | 🚧 Device testing | gfn-electron as the only backend, `--direct-start` launch, dry run, undo, English UI |
+| **v2.1** (this fork) | 🔍 Recon | A real "GeForce NOW" Steam collection (usable in TabMaster with a Collection filter); official Steam artwork for games sold on Steam |
 
 ---
 
@@ -268,6 +270,20 @@ python3 tools/gfn_recon.py        # writes ./gfn_recon_report.txt
 It never opens credential stores (Cookies, Login Data, Web Data, Local State, Preferences, `Network/`), and it redacts
 e-mails, tokens, JWTs, URL query values and user/session identifiers. Skim the report before sharing it;
 `gfn_recon_report.txt` is git-ignored.
+
+### Steam collections recon
+
+[`tools/steam_collections_recon.py`](tools/steam_collections_recon.py) shows where and how this Steam client stores
+collections, so the planned collection support writes the same format. In Steam, create a collection named
+**GFN Probe** holding one or two GFN shortcuts and one ordinary Steam game, exit Steam completely, then:
+
+```bash
+python3 tools/steam_collections_recon.py   # writes ./steam_collections_report.txt
+```
+
+It only reads. For `config/cloudstorage/*.json` it prints collection entries (name, id, members) and, for every other
+entry, just the key, metadata and value size. From `localconfig.vdf` it reads only a `user-collections` value, and it
+never opens `htmlcache`. `steam_collections_report.txt` is git-ignored.
 
 ---
 
