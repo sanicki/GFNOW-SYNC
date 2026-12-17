@@ -3,7 +3,8 @@ Version=1.0
 Name=GFN Sync
 GenericName=GeForce NOW → Steam
 Comment=Sync your GeForce NOW library with Steam
-Exec=bash -c "$HOME/gfn-sync/gfn-sync.sh"
+# install.sh rewrites Exec to the folder it is run from.
+Exec=bash -c "$HOME/GFNOW-SYNC/gfn-sync.sh"
 Icon=input-gaming
 Type=Application
 Categories=Game;Utility;
