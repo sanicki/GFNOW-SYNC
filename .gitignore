@@ -16,4 +16,5 @@ build/
 gfn_recon_report.txt
 steam_collections_report.txt
 steam_art_report.txt
+gfn_library_check.txt
 .pytest_cache/

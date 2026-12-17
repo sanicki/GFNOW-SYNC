@@ -262,10 +262,27 @@ def normalize_cache_key(key):
 # "id" is the cmsId, and the owned/launchable variant has
 # gfn.library.selected == true (one per game).
 
-def _owned_variant(variant):
+def _library(variant):
     gfn = variant.get("gfn")
     library = gfn.get("library") if isinstance(gfn, dict) else None
-    return isinstance(library, dict) and library.get("selected") is True
+    return library if isinstance(library, dict) else None
+
+
+def _owned_variant(variant):
+    """The store version GeForce NOW uses for the game (gfn.library.selected)."""
+    library = _library(variant)
+    return library is not None and library.get("selected") is True
+
+
+# Library statuses that mean "not yours". Anything else (PLATFORM_SYNC for a store
+# account link, MANUAL for a game added by hand: both seen on a real device) is
+# owned, even when that store version is not the one GFN has selected.
+_NOT_OWNED_STATUSES = {None, "NOT_OWNED"}
+
+
+def _also_owned_variant(variant):
+    library = _library(variant)
+    return library is not None and library.get("status") not in _NOT_OWNED_STATUSES
 
 
 def _iter_game_objects(node):
@@ -303,14 +320,19 @@ def clean_title(title):
     return " ".join(_INVISIBLE_RE.sub("", title).split())
 
 
-def _extract_from_cachestorage(cachestorage_dir):
+def _extract_from_cachestorage(cachestorage_dir, all_versions=False):
     """
     Extract owned games from gfn-electron's Service Worker CacheStorage.
-    Returns { cmsId: {"title": str, "store": str, "images": {TYPE: url}} }.
+    Returns { cmsId: {"title", "store", "images", "game", "primary", "stores"} }:
+      game:    GFN's game id (the same for every store version of a game)
+      primary: True for the store version GFN has selected
+      stores:  every owned store version of the game, selected first
+    By default only the selected version is returned; all_versions=True adds
+    the game's other owned store versions (e.g. Steam when Epic is selected).
 
     Responses are applied oldest first, so when the same game appears in
-    several cached responses, the newest one decides which variant (if any)
-    is selected.
+    several cached responses, the newest one decides which variants are owned
+    and which one is selected.
     """
     entries = []
     for root, _dirs, files in os.walk(cachestorage_dir):
@@ -333,34 +355,39 @@ def _extract_from_cachestorage(cachestorage_dir):
             continue
         for game in _iter_game_objects(doc):
             game_id = str(game.get("id") or game["title"])
-            selected = [v for v in game["variants"]
-                        if isinstance(v, dict) and _owned_variant(v)
-                        and gfn_config.is_valid_cms_id(str(v.get("id", "")))]
+            valid = [v for v in game["variants"]
+                     if isinstance(v, dict) and gfn_config.is_valid_cms_id(str(v.get("id", "")))]
+            selected = [v for v in valid if _owned_variant(v)]
             if not selected:
                 # The newest data says nothing is selected for this game.
-                if any(isinstance(v, dict) and isinstance(v.get("gfn"), dict)
-                       and isinstance(v["gfn"].get("library"), dict)
-                       for v in game["variants"]):
-                    by_game[game_id] = (None, None)
+                if any(isinstance(v, dict) and _library(v) is not None for v in game["variants"]):
+                    by_game[game_id] = []
                 continue
-            variant = selected[0]
+            others = [v for v in valid if v is not selected[0] and _also_owned_variant(v)]
             images = game.get("images") if isinstance(game.get("images"), dict) else {}
-            by_game[game_id] = (str(variant["id"]), {
-                "title": clean_title(game["title"]),
-                "store": _normalize_store_name(str(variant.get("appStore", ""))),
-                "images": {k: v for k, v in images.items()
-                           if isinstance(v, str) and v.startswith("https://")},
-            })
+            images = {k: v for k, v in images.items() if isinstance(v, str) and v.startswith("https://")}
+            title = clean_title(game["title"])
+            versions = [(str(v["id"]), _normalize_store_name(str(v.get("appStore", ""))))
+                        for v in [selected[0]] + others]
+            by_game[game_id] = [(cms, {"title": title, "store": store, "images": images,
+                                       "game": game_id, "primary": i == 0,
+                                       "stores": versions})
+                                for i, (cms, store) in enumerate(versions)]
 
-    return {cms_id: info for cms_id, info in by_game.values() if cms_id}
+    out = {}
+    for versions in by_game.values():
+        for cms_id, info in (versions if all_versions else versions[:1]):
+            out[cms_id] = info
+    return out
 
 
-def extract_games(userdata_dir):
-    """Return the owned games for a gfn-electron userData directory."""
+def extract_games(userdata_dir, all_versions=False):
+    """Return the owned games for a gfn-electron userData directory (see
+    _extract_from_cachestorage; all_versions adds other owned store versions)."""
     cs_dir = os.path.join(userdata_dir, gfn_config.CACHESTORAGE_SUBDIR)
     if not os.path.isdir(cs_dir):
         return {}
-    return _extract_from_cachestorage(cs_dir)
+    return _extract_from_cachestorage(cs_dir, all_versions=all_versions)
 
 
 def _normalize_store_name(store):
