@@ -270,7 +270,6 @@ def quiet_gui(monkeypatch):
     for mod in (S, gfn_cleanup):
         monkeypatch.setattr(mod, "gui_info", lambda *a: None)
         monkeypatch.setattr(mod, "gui_error", lambda *a: None)
-        monkeypatch.setattr(mod, "start_steam", lambda: None)
     monkeypatch.setattr(C, "_download_image", lambda url: None)
 
 
@@ -561,3 +560,17 @@ def test_refresh_art_replaces_gfn_art_with_steam_art(fake_env, quiet_gui, monkey
     backups = [d for d in os.listdir(fake_env.parent) if d.startswith("gfnsync-art-backup-")]
     assert len(backups) == 1
     assert sorted(os.listdir(fake_env.parent / backups[0])) == sorted(covers)
+
+
+def test_never_offers_to_start_steam(fake_env, quiet_gui, monkeypatch):
+    asked = []
+    monkeypatch.setattr(S, "is_steam_running", lambda: False)
+    monkeypatch.setattr(S, "gui_yesno", lambda title, q: asked.append(title) or title == "Apply these changes?")
+    assert S.main(["--all"]) == 0
+    monkeypatch.setattr(gfn_cleanup, "is_steam_running", lambda: False)
+    monkeypatch.setattr(gfn_cleanup, "gui_yesno", lambda title, q: asked.append(title) or True)
+    monkeypatch.setattr(gfn_cleanup, "gui_checklist_cleanup", lambda items: [k for k, _ in items])
+    monkeypatch.setattr(gfn_cleanup, "get_steam_user_dirs", lambda: [str(fake_env.parent.parent)])
+    gfn_cleanup.main()
+    assert asked and not any("Steam" in t for t in asked)
+    assert not hasattr(C, "start_steam")

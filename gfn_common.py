@@ -913,16 +913,6 @@ def request_steam_shutdown(timeout=30):
     return False
 
 
-def start_steam():
-    """Start Steam detached from this process."""
-    try:
-        subprocess.Popen(["steam"], stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
-        return True
-    except Exception:
-        return False
-
-
 # ──────────────────────────────────────────────
 # SteamGridDB (optional fallback)
 # ──────────────────────────────────────────────

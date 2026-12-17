@@ -32,7 +32,6 @@ from gfn_common import (
     gui_checklist_cleanup,
     is_steam_running,
     request_steam_shutdown,
-    start_steam,
 )
 
 
@@ -139,9 +138,8 @@ def main():
         print()
 
     if total_deleted > 0:
-        gui_info("Cleanup complete", f"Removed {total_deleted} GeForce NOW shortcut(s).")
-        if gui_yesno("Start Steam?", "Start Steam now?"):
-            start_steam()
+        gui_info("Cleanup complete", f"Removed {total_deleted} GeForce NOW shortcut(s).\n\n"
+                                     "Switch to Game Mode (or start Steam) to see the changes.")
     else:
         gui_info("Cleanup complete", "No shortcuts were removed.")
 

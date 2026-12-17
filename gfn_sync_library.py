@@ -53,9 +53,12 @@ from gfn_common import (
     gui_checklist_games,
     is_steam_running,
     request_steam_shutdown,
-    start_steam,
     fetch_native_artworks,
 )
+
+# Steam is never started from here: on Pocknix, starting it in Desktop Mode and
+# then switching to Game Mode made Steam ask for an update.
+STEAM_NEXT_STEP = "Switch to Game Mode (or start Steam) to see the changes."
 
 EXE = f'"{gfn_config.FLATPAK_BIN}"'
 START_DIR = f'"{os.path.dirname(gfn_config.FLATPAK_BIN)}"'
@@ -329,7 +332,7 @@ def run_undo(args):
     _c, col_msg = update_collection(user_dir, add=col_add, remove=col_remove, backup_kind="undo")
     print(f"[*] {col_msg}")
     print(f"    To revert this undo: python3 gfn_sync_library.py --undo {safety}")
-    gui_info("Undo complete", f"Restored shortcuts.vdf from {os.path.basename(backup)}.")
+    gui_info("Undo complete", f"Restored shortcuts.vdf from {os.path.basename(backup)}.\n\n{STEAM_NEXT_STEP}")
     return 0
 
 
@@ -494,11 +497,10 @@ def main(argv=None):
                f"• {len(created)} games synced\n"
                f"• {added} new shortcuts added\n"
                + ("" if args.no_collection else
-                  f"• Steam collection: \"{gfn_config.COLLECTION_NAME}\""))
+                  f"• Steam collection: \"{gfn_config.COLLECTION_NAME}\"\n")
+               + f"\n{STEAM_NEXT_STEP}")
     gui_info("Sync complete", summary)
     print(f"\n{summary}\n")
-    if gui_yesno("Start Steam?", "Start Steam now?"):
-        start_steam()
     return 0
 
 

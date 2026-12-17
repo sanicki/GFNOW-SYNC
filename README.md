@@ -121,7 +121,7 @@ python3 gfn_steam_input_fix.py         # Steam Input fix
 4. Lets you pick individual games
 5. Shows the shortcut changes and asks before applying them (answer no and nothing is written)
 6. Checks that Steam is closed, backs up and writes `shortcuts.vdf`
-7. Adds artwork, prints the undo command, then offers to start Steam — your games are ready 🎮
+7. Adds artwork and prints the undo command. It never starts Steam: switch to Game Mode (or start Steam yourself) and your games are ready 🎮
 
 ### Undoing a sync
 
