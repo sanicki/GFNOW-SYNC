@@ -197,6 +197,7 @@ gfn-sync/
 ├── gfn_config.py            # Backend config: Flatpak IDs, data folder names, paths
 ├── gfn_common.py            # Shared backend: extraction, cache parser, VDF, GUI, Steam checks
 ├── gfn_collections.py       # The "GeForce NOW" Steam collection
+├── gfn_steam_art.py         # Steam app matching and artwork lookup (v2.2, in progress)
 ├── gfn_sync_library.py      # Main sync wizard (--dry-run, --all)
 ├── gfn_cleanup.py           # Shortcut removal tool
 ├── gfn_steam_input_fix.py   # Controller passthrough fix
@@ -210,6 +211,7 @@ gfn-sync/
 ├── tools/
 │   ├── gfn_recon.py         # Read-only gfn-electron storage recon (diagnostics)
 │   ├── steam_collections_recon.py  # Read-only look at where Steam stores collections
+│   ├── steam_art_recon.py   # Read-only check of the Steam artwork lookup
 │   └── shortcuts_diff.py    # Field-level diff of two shortcuts.vdf files
 ├── tests/                   # pytest suite and fixtures (dev-only, not installed)
 ├── LICENSE                  # MIT License
@@ -259,8 +261,8 @@ Run `--dry-run` first to see exactly what will change.
 | **v1.0** | ✅ Done (upstream) | Full sync, direct launch, interactive wizard, installer |
 | **v1.1** | ✅ Done (upstream) | Native artworks (zero API key), double-click installer |
 | **v2.0** (this fork) | 🚧 Device testing | gfn-electron as the only backend, `--direct-start` launch, dry run, undo, English UI |
-| **v2.1** (this fork) | 🚧 Device testing | "GeForce NOW" Steam collection (usable in TabMaster with a Collection filter) |
-| **v2.2** (this fork) | 📝 Planned | Official Steam artwork for games sold on Steam |
+| **v2.1** (this fork) | ✅ Works on device | "GeForce NOW" Steam collection (usable in TabMaster with a Collection filter) |
+| **v2.2** (this fork) | 🔍 Recon | Official Steam artwork for games sold on Steam |
 
 ---
 
@@ -306,6 +308,17 @@ It only reads. For `config/cloudstorage/*.json` it prints collection entries (na
 entry, just the key, metadata and value size. From `localconfig.vdf` it reads only a `user-collections` value. In
 `htmlcache` it reads only the `Local Storage/leveldb` files and summarizes only keys about collections; credential
 stores such as Cookies are never opened. `steam_collections_report.txt` is git-ignored.
+
+### Steam artwork recon
+
+[`tools/steam_art_recon.py`](tools/steam_art_recon.py) checks the planned Steam-artwork lookup without writing any
+artwork. For each owned GFN game it searches the Steam store by title and prints the match decision, asks Steam for the
+matched apps' artwork list, test-downloads the images of the first few matches into memory, and lists what Steam already
+cached in `appcache/librarycache`. It sends only game titles and appids to Steam.
+
+```bash
+python3 tools/steam_art_recon.py   # writes ./steam_art_report.txt
+```
 
 ---
 
