@@ -238,6 +238,7 @@ gfn-sync/
 │   ├── gfn_recon.py         # Read-only gfn-electron storage recon (diagnostics)
 │   ├── steam_collections_recon.py  # Read-only look at where Steam stores collections
 │   ├── steam_art_recon.py   # Read-only check of the Steam artwork lookup
+│   ├── gfn_library_check.py # Why a game is (not) in the list: its status in the cache
 │   └── shortcuts_diff.py    # Field-level diff of two shortcuts.vdf files
 ├── tests/                   # pytest suite and fixtures (dev-only, not installed)
 ├── LICENSE                  # MIT License
@@ -258,6 +259,7 @@ gfn-sync/
 | *"Steam is still running"* | Exit Steam completely (in Game Mode: switch to Desktop Mode and quit Steam), then retry |
 | *Shortcuts don't appear in Steam* | Restart Steam. Compare with the backup: `python3 tools/shortcuts_diff.py shortcuts.vdf.gfnsync-sync-<date>-<time>.bak shortcuts.vdf` |
 | *No "GeForce NOW" collection in Steam* | Was Steam closed during the sync? Did it say `Steam collection not written`? If Steam has never created its collections file, start Steam once and sync again. In TabMaster, use a **Collection** filter; its *Tags* filter matches Steam store tags, which non-Steam shortcuts never have |
+| *A game I have on GeForce NOW is missing from the list* | GFN Sync lists only games gfn-electron has cached as yours (a store version with `selected: true`). Open gfn-electron, scroll through your whole **Library**, close it and try again. If it's still missing, run `python3 tools/gfn_library_check.py <part of the title>`: it shows how the game is marked in the cache, without changing anything |
 | *Synced the wrong games* | `python3 gfn_sync_library.py --undo` (see *Undoing a sync*), or `gfn_cleanup.py` to remove a few |
 | *A game opens the GFN home page instead of the game* | The cmsId may have changed; re-sync to refresh the launch options |
 | *Launch wrappers (`... %command%`)* | Plugins such as Pocknix Control prefix shortcuts with `pocknix-game-launch %command%`; you can add `gamemoderun %command%` yourself. Re-syncing keeps any prefix ending in `%command%` and only updates what follows it |
