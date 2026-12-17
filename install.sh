@@ -6,9 +6,11 @@
 # a menu shortcut in KDE.
 #
 # Usage:
-#   git clone https://github.com/sanicki/GFNOW-SYNC.git
-#   cd GFNOW-SYNC
+#   git clone https://github.com/sanicki/GFNOW-SYNC.git ~/gfn-sync
+#   cd ~/gfn-sync
 #   bash install.sh
+# Cloned into ~/gfn-sync, it installs in place (one folder; update with
+# git pull). Cloned anywhere else, it copies the files to ~/gfn-sync.
 # ═══════════════════════════════════════════════
 set -e
 

@@ -47,15 +47,20 @@ GFN games appear as non-Steam shortcuts in your Steam library and launch straigh
 ## 📦 Installation
 
 ```bash
-git clone https://github.com/sanicki/GFNOW-SYNC.git
-cd GFNOW-SYNC
+git clone https://github.com/sanicki/GFNOW-SYNC.git ~/gfn-sync
+cd ~/gfn-sync
 bash install.sh
 ```
 
-The installer copies the files to `~/gfn-sync/` and adds a **"GFN Sync"** entry to the app menu.
+Cloned into `~/gfn-sync/`, the installer works in place: one folder, and the app menu entry **"GFN Sync"** runs it.
+(Cloned anywhere else, it copies the files to `~/gfn-sync/`, and you then have two folders: the clone you update and the
+copy the menu runs.)
 
-**Updating:** in the `GFNOW-SYNC` folder you cloned (not `~/gfn-sync/`, which is only a copy), run `git pull`, then
-`bash install.sh` again. Your shortcuts, collection, artwork and `~/.config/gfn-sync/` settings are kept.
+**Updating:** `cd ~/gfn-sync && git pull`, then `bash install.sh` again. Your shortcuts, collection, artwork and
+`~/.config/gfn-sync/` settings are kept; none of them live in this folder.
+
+**Two folders from an older install (`~/GFNOW-SYNC` and `~/gfn-sync`)?** Neither holds your data, so you can move to
+one folder: `rm -rf ~/gfn-sync`, then the three install commands above, then `rm -rf ~/GFNOW-SYNC`.
 
 > [!TIP]
 > **Where to find the app after installing**
@@ -386,7 +391,7 @@ Tes jeux GFN apparaissent comme raccourcis non-Steam, catégorisés « GeForce N
 n'est plus pris en charge. Chaque jeu se lance avec `flatpak run <app-id> --direct-start <cmsId>`. La bibliothèque est lue dans le cache
 de gfn-electron (seulement les jeux que tu possèdes). Testé sur une Retroid Pocket 5 sous Pocknix OS 0.5.0.
 
-**Installation :** `git clone https://github.com/sanicki/GFNOW-SYNC.git`, puis `bash install.sh`. Pour mettre à jour : `git pull` dans ce dossier, puis `bash install.sh` à nouveau.
+**Installation :** `git clone https://github.com/sanicki/GFNOW-SYNC.git ~/gfn-sync`, puis `cd ~/gfn-sync` et `bash install.sh` (un seul dossier). Pour mettre à jour : `cd ~/gfn-sync && git pull`, puis `bash install.sh` à nouveau.
 Ouvre gfn-electron, parcours ta Bibliothèque, ferme-le, ferme Steam, puis lance « GFN Sync » depuis le menu KDE.
 `python3 gfn_sync_library.py --dry-run` affiche les changements sans rien écrire ; sans `--dry-run`, le script les affiche et demande confirmation avant d'écrire.
 `python3 gfn_sync_library.py --undo` remet `shortcuts.vdf` comme avant la dernière synchronisation ou le dernier nettoyage.
