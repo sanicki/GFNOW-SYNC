@@ -13,12 +13,11 @@ GFN games appear as non-Steam shortcuts in your Steam library and launch straigh
 
 > [!IMPORTANT]
 > **This fork ([sanicki/GFNOW-SYNC](https://github.com/sanicki/GFNOW-SYNC)) uses gfn-electron as its only backend**
-> (Flatpak `io.github.hmlendea.geforcenow-electron`). NVIDIA's official client is no longer supported. The work lives on the
-> `claude/blissful-fermat-h063o2` branch:
+> (Flatpak `io.github.hmlendea.geforcenow-electron`). NVIDIA's official client is no longer supported.
 >
-> - ✅ **Phase 1:** read-only recon tool ([`tools/gfn_recon.py`](tools/gfn_recon.py)), run on a real gfn-electron 3.1.1 install
-> - ✅ **Phase 2:** library extraction from gfn-electron's cache, `--direct-start` launching, `--dry-run`
-> - ⏳ **Phase 3:** automated tests pass; verification on a real device (Game Mode launch, artwork, cleanup) is pending
+> **Tested on:** Retroid Pocket 5 with [Pocknix OS](https://github.com/shuuri-labs/pocknix-os) 0.5.0 (aarch64),
+> gfn-electron 3.1.1 from Flathub: game picker, launching from Steam, the "GeForce NOW" collection and Steam artwork.
+> It should work on any Linux with Steam and the gfn-electron Flatpak, such as SteamOS on a Steam Deck, but that is untested.
 >
 > Upstream release archives ([supernebuleux/GFNOW-SYNC](https://github.com/supernebuleux/GFNOW-SYNC/releases)) are the older
 > official-client version.
@@ -50,11 +49,13 @@ GFN games appear as non-Steam shortcuts in your Steam library and launch straigh
 ```bash
 git clone https://github.com/sanicki/GFNOW-SYNC.git
 cd GFNOW-SYNC
-git checkout claude/blissful-fermat-h063o2
 bash install.sh
 ```
 
 The installer copies the files to `~/gfn-sync/` and adds a **"GFN Sync"** entry to the app menu.
+
+**Updating:** in the `GFNOW-SYNC` folder you cloned (not `~/gfn-sync/`, which is only a copy), run `git pull`, then
+`bash install.sh` again. Your shortcuts, collection, artwork and `~/.config/gfn-sync/` settings are kept.
 
 > [!TIP]
 > **Where to find the app after installing**
@@ -285,9 +286,9 @@ Run `--dry-run` first to see exactly what will change.
 |---|---|---|
 | **v1.0** | ✅ Done (upstream) | Full sync, direct launch, interactive wizard, installer |
 | **v1.1** | ✅ Done (upstream) | Native artworks (zero API key), double-click installer |
-| **v2.0** (this fork) | 🚧 Device testing | gfn-electron as the only backend, `--direct-start` launch, dry run, undo, English UI |
+| **v2.0** (this fork) | ✅ Works on device | gfn-electron as the only backend, `--direct-start` launch, dry run, undo, English UI |
 | **v2.1** (this fork) | ✅ Works on device | "GeForce NOW" Steam collection (usable in TabMaster with a Collection filter) |
-| **v2.2** (this fork) | 🚧 Device testing | Official Steam artwork for games sold on Steam |
+| **v2.2** (this fork) | ✅ Works on device | Official Steam artwork for games sold on Steam |
 
 ---
 
@@ -374,9 +375,9 @@ Tes jeux GFN apparaissent comme raccourcis non-Steam, catégorisés « GeForce N
 **Ce fork** ([sanicki/GFNOW-SYNC](https://github.com/sanicki/GFNOW-SYNC)) utilise uniquement le client communautaire
 [gfn-electron](https://github.com/hmlendea/gfn-electron) (Flatpak `io.github.hmlendea.geforcenow-electron`) ; le client officiel NVIDIA
 n'est plus pris en charge. Chaque jeu se lance avec `flatpak run <app-id> --direct-start <cmsId>`. La bibliothèque est lue dans le cache
-de gfn-electron (seulement les jeux que tu possèdes). Les tests automatiques passent ; la vérification sur un vrai appareil est en cours.
+de gfn-electron (seulement les jeux que tu possèdes). Testé sur une Retroid Pocket 5 sous Pocknix OS 0.5.0.
 
-**Installation :** `git clone https://github.com/sanicki/GFNOW-SYNC.git`, puis `git checkout claude/blissful-fermat-h063o2` et `bash install.sh`.
+**Installation :** `git clone https://github.com/sanicki/GFNOW-SYNC.git`, puis `bash install.sh`. Pour mettre à jour : `git pull` dans ce dossier, puis `bash install.sh` à nouveau.
 Ouvre gfn-electron, parcours ta Bibliothèque, ferme-le, ferme Steam, puis lance « GFN Sync » depuis le menu KDE.
 `python3 gfn_sync_library.py --dry-run` affiche les changements sans rien écrire ; sans `--dry-run`, le script les affiche et demande confirmation avant d'écrire.
 `python3 gfn_sync_library.py --undo` remet `shortcuts.vdf` comme avant la dernière synchronisation ou le dernier nettoyage.
