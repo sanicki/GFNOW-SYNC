@@ -11,3 +11,9 @@ dist/
 build/
 .env
 .venv/
+
+# Recon output may contain personal library data
+gfn_recon_report.txt
+steam_collections_report.txt
+steam_art_report.txt
+.pytest_cache/

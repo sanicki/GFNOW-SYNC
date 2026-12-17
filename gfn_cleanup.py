@@ -1,215 +1,149 @@
 #!/usr/bin/env python3
 """
-gfn_cleanup.py — Nettoyage des raccourcis GeForce NOW dans Steam.
+gfn_cleanup.py — Remove GeForce NOW game shortcuts from Steam.
 
-Fonctionnalités :
-- Identifie tous les raccourcis tagués "GeForce NOW" dans shortcuts.vdf
-- Sélection interactive (individuel ou bulk) via kdialog ou terminal
-- Supprime les raccourcis sélectionnés
-- Supprime les artworks associés dans le dossier grid/
-- Sauvegarde automatique avant modification
+Features:
+- Finds GFN Sync game shortcuts: tagged "GeForce NOW" AND launched with
+  `--direct-start <digits>`. A bare gfn-electron launcher, any untagged
+  shortcut, and any non-GFN shortcut are never touched.
+- Interactive selection (individual or bulk) via kdialog or terminal
+- Removes the selected shortcuts and their artwork in grid/
+- Timestamped backup before any change; refuses to write while Steam runs
 
-Prérequis : gfn_common.py dans le même dossier.
+Requires gfn_common.py and gfn_config.py in the same directory.
 """
 
 import os
 import sys
 
+from gfn_collections import update_collection
 from gfn_common import (
     get_steam_user_dirs,
     get_grid_dir,
     parse_binary_vdf,
     write_binary_vdf,
     backup_file,
+    delete_artworks,
+    gfn_game_cms_id,
+    sc_get,
     gui_info,
     gui_error,
     gui_yesno,
     gui_checklist_cleanup,
     is_steam_running,
-    restart_steam,
+    request_steam_shutdown,
 )
 
 
 def find_gfn_shortcuts(shortcuts):
     """
-    Trouve tous les raccourcis JEUX avec le tag "GeForce NOW".
-    Exclut le lanceur GFN lui-même (pas de cmsId / --direct-start).
-    Retourne une liste de (index_key, app_name, appid).
+    Find every GFN Sync GAME shortcut (tag "GeForce NOW" + --direct-start <digits>).
+    Returns a list of (index_key, app_name, appid, cms_id).
     """
-    gfn_shortcuts = []
+    found = []
     for idx, shortcut in shortcuts.items():
-        tags = shortcut.get("tags", {})
-        is_gfn = False
-        if isinstance(tags, dict):
-            for _, tag_val in tags.items():
-                if isinstance(tag_val, str) and tag_val.lower() == "geforce now":
-                    is_gfn = True
-                    break
-        # Fallback : vérifier les LaunchOptions
-        launch_opts = shortcut.get("LaunchOptions", "")
-        if not is_gfn:
-            if "--direct-start" in launch_opts and "flatpak" in shortcut.get("exe", ""):
-                is_gfn = True
-
-        if is_gfn:
-            # Protéger le lanceur GFN lui-même (pas de cmsId = c'est l'app, pas un jeu)
-            has_game_id = "cmsId=" in launch_opts or "--direct-start" in launch_opts
-            if not has_game_id:
-                continue
-            app_name = shortcut.get("AppName", f"Inconnu ({idx})")
-            appid = shortcut.get("appid", 0)
-            gfn_shortcuts.append((idx, app_name, appid))
-
-    return gfn_shortcuts
+        cms_id = gfn_game_cms_id(shortcut)
+        if not cms_id:
+            continue
+        app_name = sc_get(shortcut, "AppName", f"Unknown ({idx})")
+        found.append((idx, app_name, sc_get(shortcut, "appid", 0) or 0, cms_id))
+    return found
 
 
-def delete_artworks(grid_dir, appid):
-    """Supprime les fichiers d'artwork associés à un appid."""
-    if not appid or appid == 0:
-        return 0
-    appid_unsigned = appid & 0xFFFFFFFF
-    patterns = [
-        f"{appid_unsigned}.png",
-        f"{appid_unsigned}.jpg",
-        f"{appid_unsigned}.webp",
-        f"{appid_unsigned}_hero.png",
-        f"{appid_unsigned}_hero.jpg",
-        f"{appid_unsigned}_hero.webp",
-        f"{appid_unsigned}_logo.png",
-        f"{appid_unsigned}_logo.jpg",
-        f"{appid_unsigned}_logo.webp",
-        f"{appid_unsigned}_icon.png",
-        f"{appid_unsigned}_icon.jpg",
-        f"{appid_unsigned}_icon.webp",
-        f"{appid_unsigned}p.png",
-        f"{appid_unsigned}p.jpg",
-        f"{appid_unsigned}p.webp",
-    ]
-    deleted = 0
-    for pattern in patterns:
-        filepath = os.path.join(grid_dir, pattern)
-        if os.path.exists(filepath):
-            os.remove(filepath)
-            deleted += 1
-    return deleted
+def remove_shortcuts(shortcuts, keys):
+    """Return a new shortcuts dict without `keys`, renumbered 0..n-1 in original order."""
+    kept = [sc for idx, sc in sorted(shortcuts.items(),
+                                     key=lambda x: (not str(x[0]).isdigit(),
+                                                    int(x[0]) if str(x[0]).isdigit() else 0,
+                                                    str(x[0])))
+            if idx not in set(keys)]
+    return {str(i): sc for i, sc in enumerate(kept)}
 
 
 def process_user_dir(user_dir):
-    """Traite un dossier utilisateur Steam."""
+    """Process one Steam user directory."""
     shortcuts_file = os.path.join(user_dir, "config", "shortcuts.vdf")
     if not os.path.exists(shortcuts_file):
-        print(f"  [!] Aucun shortcuts.vdf dans {user_dir}")
+        print(f"  [!] No shortcuts.vdf in {user_dir}")
         return 0
 
-    # Lire le fichier
     with open(shortcuts_file, "rb") as f:
-        data = f.read()
-
-    vdf = parse_binary_vdf(data)
+        vdf = parse_binary_vdf(f.read())
     if not vdf or "shortcuts" not in vdf:
-        print(f"  [!] Fichier shortcuts.vdf vide ou invalide")
+        print("  [!] shortcuts.vdf is empty or could not be parsed; leaving it alone.")
         return 0
 
     shortcuts = vdf["shortcuts"]
-
-    # Trouver les raccourcis GFN
     gfn_list = find_gfn_shortcuts(shortcuts)
     if not gfn_list:
-        print(f"  [✓] Aucun raccourci GeForce NOW trouvé.")
+        print("  [✓] No GeForce NOW game shortcuts found.")
         return 0
 
-    print(f"  [*] {len(gfn_list)} raccourci(s) GeForce NOW trouvé(s).\n")
-
-    # Sélection interactive
-    checklist_items = [(idx, name) for idx, name, _ in gfn_list]
-    selected_keys = gui_checklist_cleanup(checklist_items)
-
+    print(f"  [*] Found {len(gfn_list)} GeForce NOW game shortcut(s).\n")
+    selected_keys = gui_checklist_cleanup([(idx, name) for idx, name, _a, _c in gfn_list])
     if not selected_keys:
-        print("  [!] Aucun raccourci sélectionné. Annulé.")
+        print("  [!] No shortcuts selected. Cancelled.")
         return 0
-
-    # Confirmation
     if not gui_yesno("Confirmation",
-                     f"Supprimer {len(selected_keys)} raccourci(s) GeForce NOW ?\n"
-                     "Les artworks associés seront aussi supprimés."):
-        print("  [!] Opération annulée.")
+                     f"Remove {len(selected_keys)} GeForce NOW shortcut(s)?\n"
+                     "Their artwork will be removed too."):
+        print("  [!] Operation cancelled.")
         return 0
 
-    # Backup
-    backup_path = backup_file(shortcuts_file)
-    print(f"  [*] Sauvegarde : {backup_path}")
+    if is_steam_running():
+        if not (gui_yesno("Steam is running",
+                          "Steam must be closed before shortcuts.vdf can be written.\n"
+                          "Ask Steam to exit now?") and request_steam_shutdown()):
+            gui_error("Steam is still running", "Close Steam and try again. Nothing was changed.")
+            return 0
 
-    # Suppression des raccourcis
+    backup_path = backup_file(shortcuts_file, kind="cleanup")
+    print(f"  [*] Backup: {backup_path}")
+
     grid_dir = get_grid_dir(user_dir)
-    deleted_count = 0
+    valid = {idx for idx, _n, _a, _c in gfn_list}
+    to_remove = [k for k in selected_keys if k in valid]
     art_deleted = 0
+    for idx in to_remove:
+        sc = shortcuts[idx]
+        art_count = delete_artworks(grid_dir, sc_get(sc, "appid", 0) or 0)
+        art_deleted += art_count
+        print(f"  [-] Removed: {sc_get(sc, 'AppName', '?')} (+ {art_count} artwork file(s))")
 
-    for idx_key in selected_keys:
-        if idx_key in shortcuts:
-            app_name = shortcuts[idx_key].get("AppName", "?")
-            appid = shortcuts[idx_key].get("appid", 0)
-
-            # Supprimer les artworks
-            art_count = delete_artworks(grid_dir, appid)
-            art_deleted += art_count
-
-            # Supprimer le raccourci
-            del shortcuts[idx_key]
-            print(f"  [-] Supprimé : {app_name} (+ {art_count} artwork(s))")
-            deleted_count += 1
-
-    # Renuméroter les clés pour garder un index continu
-    new_shortcuts = {}
-    for new_idx, (_, shortcut) in enumerate(sorted(shortcuts.items(), key=lambda x: x[0])):
-        new_shortcuts[str(new_idx)] = shortcut
-    vdf["shortcuts"] = new_shortcuts
-
-    # Écrire
-    binary_data = write_binary_vdf(vdf)
+    removed_ids = [sc_get(shortcuts[idx], "appid", 0) or 0 for idx in to_remove]
+    vdf["shortcuts"] = remove_shortcuts(shortcuts, to_remove)
     with open(shortcuts_file, "wb") as f:
-        f.write(binary_data)
+        f.write(write_binary_vdf(vdf))
+    _c, col_msg = update_collection(user_dir, remove=removed_ids, backup_kind="cleanup")
+    print(f"  [*] {col_msg}")
 
-    print(f"\n  [✓] {deleted_count} raccourci(s) supprimé(s), {art_deleted} artwork(s) nettoyé(s).")
-    return deleted_count
+    print(f"\n  [✓] Removed {len(to_remove)} shortcut(s) and {art_deleted} artwork file(s).")
+    return len(to_remove)
 
 
 def main():
     print("╔══════════════════════════════════════════════════╗")
-    print("║  GeForce NOW — Nettoyage des Raccourcis          ║")
+    print("║  GeForce NOW — Shortcut Cleanup                  ║")
     print("╚══════════════════════════════════════════════════╝\n")
 
     user_dirs = get_steam_user_dirs()
     if not user_dirs:
-        gui_error("Steam introuvable", "Aucun profil utilisateur Steam trouvé.")
+        gui_error("Steam not found", "No Steam user profile found.")
         sys.exit(1)
 
     total_deleted = 0
     for user_dir in user_dirs:
-        profile_id = os.path.basename(user_dir)
-        print(f"[*] Profil Steam : {profile_id}")
+        print(f"[*] Steam profile: {os.path.basename(user_dir)}")
         total_deleted += process_user_dir(user_dir)
         print()
 
     if total_deleted > 0:
-        # Redémarrage de Steam
-        if is_steam_running():
-            if gui_yesno("Redémarrer Steam ?",
-                         "Redémarrer Steam pour appliquer les suppressions ?"):
-                print("[*] Redémarrage de Steam...")
-                if restart_steam():
-                    print("[✓] Steam redémarré.")
-                else:
-                    print("[!] Échec. Relancez Steam manuellement.")
-        else:
-            print("[!] Pensez à relancer Steam pour appliquer les changements.")
-
-        gui_info("Nettoyage terminé",
-                 f"{total_deleted} raccourci(s) GeForce NOW supprimé(s).")
+        gui_info("Cleanup complete", f"Removed {total_deleted} GeForce NOW shortcut(s).\n\n"
+                                     "Switch to Game Mode (or start Steam) to see the changes.")
     else:
-        gui_info("Nettoyage terminé",
-                 "Aucun raccourci supprimé.")
+        gui_info("Cleanup complete", "No shortcuts were removed.")
 
-    print("\n[✓] Terminé.")
+    print("\n[✓] Done.")
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@
 # a menu shortcut in KDE.
 #
 # Usage:
-#   git clone https://github.com/supernebuleux/GFNOW-SYNC.git
+#   git clone https://github.com/sanicki/GFNOW-SYNC.git
 #   cd GFNOW-SYNC
 #   bash install.sh
 # ═══════════════════════════════════════════════
@@ -23,7 +23,7 @@ if [[ "$(uname)" != "Linux" ]]; then
 fi
 
 # ── Check: required files present ──
-REQUIRED_FILES=("gfn_common.py" "gfn_sync_library.py" "gfn_cleanup.py" "gfn_steam_input_fix.py" "gfn-sync.sh" "gfn-sync.desktop")
+REQUIRED_FILES=("gfn_config.py" "gfn_common.py" "gfn_collections.py" "gfn_steam_art.py" "gfn_sync_library.py" "gfn_cleanup.py" "gfn_steam_input_fix.py" "gfn-sync.sh" "gfn-sync.desktop")
 for f in "${REQUIRED_FILES[@]}"; do
     if [[ ! -f "$SCRIPT_DIR/$f" ]]; then
         echo "❌ Missing file: $f"
@@ -57,7 +57,10 @@ mkdir -p "$INSTALL_DIR/vdf"
 
 if [[ "$SCRIPT_DIR" != "$INSTALL_DIR" ]]; then
     # Copy Python scripts
+    cp "$SCRIPT_DIR/gfn_config.py" "$INSTALL_DIR/"
     cp "$SCRIPT_DIR/gfn_common.py" "$INSTALL_DIR/"
+    cp "$SCRIPT_DIR/gfn_collections.py" "$INSTALL_DIR/"
+    cp "$SCRIPT_DIR/gfn_steam_art.py" "$INSTALL_DIR/"
     cp "$SCRIPT_DIR/gfn_sync_library.py" "$INSTALL_DIR/"
     cp "$SCRIPT_DIR/gfn_cleanup.py" "$INSTALL_DIR/"
     cp "$SCRIPT_DIR/gfn_steam_input_fix.py" "$INSTALL_DIR/"
@@ -93,13 +96,13 @@ echo "  📁 Files: $INSTALL_DIR/"
 echo "  🖥️  Menu:  Search for 'GFN Sync' in your app launcher"
 echo ""
 echo "  ⚠️  Prerequisites:"
-echo "     • GeForce NOW (NVIDIA Flatpak) must be installed"
-echo "     • Open GFN, log in, browse your Library, then close it"
+echo "     • gfn-electron must be installed: flatpak install flathub io.github.hmlendea.geforcenow-electron"
+echo "     • Open it, sign in, browse your Library, then close it"
 echo ""
 
 if command -v kdialog &>/dev/null; then
     kdialog --title "GFN Sync — Installed!" \
-        --msgbox "Installation complete!\n\n✅ Files: ~/gfn-sync/\n✅ Menu shortcut added\n\nSearch for 'GFN Sync' in your app menu.\n\n⚠️ Make sure GeForce NOW (Flatpak)\nis installed and configured." 2>/dev/null
+        --msgbox "Installation complete!\n\n✅ Files: ~/gfn-sync/\n✅ Menu shortcut added\n\nSearch for 'GFN Sync' in your app menu.\n\n⚠️ Make sure gfn-electron (GeForce NOW Flatpak)\nis installed and signed in." 2>/dev/null
 fi
 
 exit 0
