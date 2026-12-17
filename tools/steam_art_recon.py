@@ -96,13 +96,13 @@ def build_report(argv, get=A.http_get, sleep=time.sleep):
     for i, (cms, info) in enumerate(sorted(games.items(), key=lambda kv: kv[1]["title"].lower())):
         title = info["title"]
         if cms in overrides:
-            appid, how = (overrides[cms] or None), "override"
-            items, status = [], "skipped"
+            appid, how, items = (overrides[cms] or None), "override", []
+        elif cms in A.BUILTIN_APPIDS:
+            appid, how, items = A.BUILTIN_APPIDS[cms], "built-in", []
         else:
             if i:
                 sleep(SEARCH_DELAY)
-            items, status = A.store_search(title, get=get)
-            appid, how = A.choose_app(title, items) if items is not None else (None, f"search failed ({status})")
+            appid, how, items = A.find_app(title, get=get, sleep=sleep)
         stats[how.split(" (")[0]] = stats.get(how.split(" (")[0], 0) + 1
         w(f"- {title!r} [{info.get('store')}] cmsId {cms}")
         w(f"    normalized {A.normalize_title(title)!r}  loose {A.loose_title(title)!r}")

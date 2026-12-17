@@ -32,7 +32,7 @@ GFN games appear as non-Steam shortcuts in your Steam library and launch straigh
 - 🎯 **Smart selection** — 2-step wizard: filter by store (Steam, Epic, Battle.net, Ubisoft...), then pick individual games
 - 🚀 **Direct launch** — `flatpak run <app-id> --direct-start <cmsId>` opens the game's stream directly
 - 🧪 **Dry run** — `--dry-run` shows exactly which shortcuts would be added or changed, and writes nothing
-- 🖼️ **Native artworks** — covers, heroes & logos from gfn-electron's cache, with NVIDIA's CDN as fallback (no API key)
+- 🖼️ **Steam artwork** — games sold on Steam get Steam's official cover, wide capsule, hero and logo, matched by title (no API key). Other games get GeForce NOW's own images from gfn-electron's cache or NVIDIA's CDN
 - 📁 **Steam collection** — synced games go into a **"GeForce NOW"** collection in your Steam library (in TabMaster, filter by *Collection*). Turn it off with `--no-collection`
 - 🏷️ **Tagged** — every shortcut also carries a "GeForce NOW" tag in `shortcuts.vdf`. That tag is only GFN Sync's marker for finding its own shortcuts: current Steam clients don't show it as a category or filter
 - 🔁 **Idempotent** — re-running updates existing shortcuts; no duplicates
@@ -106,6 +106,8 @@ python3 gfn_sync_library.py --undo --dry-run  # Preview what an undo would chang
 python3 gfn_sync_library.py --undo     # Undo the last sync or cleanup
 python3 gfn_sync_library.py --steam-user 12345678  # Use this Steam profile (userdata folder number)
 python3 gfn_sync_library.py --no-collection         # Sync without touching Steam collections
+python3 gfn_sync_library.py --refresh-art           # Replace the selected games' artwork with Steam's
+python3 gfn_sync_library.py --no-steam-art          # Use only GeForce NOW's own artwork
 python3 gfn_cleanup.py                 # Cleanup
 python3 gfn_steam_input_fix.py         # Steam Input fix
 ```
@@ -162,10 +164,33 @@ arguments through, so each shortcut is:
 | `FlatpakAppID` | `<app-id>` (detected at runtime) |
 | `tags` | `GeForce NOW` (GFN Sync's own marker; Steam no longer turns it into a collection, and tag filters such as TabMaster's match Steam store tags, not this field) |
 
-### Native Artworks (zero API key)
+### Artwork (zero API key)
 
-1. **Local cache** — images are carved from gfn-electron's HTTP cache (`Cache/Cache_Data`, Chromium Simple Cache), fully offline
-2. **NVIDIA CDN** — any image not in the cache is downloaded from the URLs in the library data (free, no account)
+GeForce NOW's data has no Steam app number, so each game is looked up on Steam by title:
+
+1. **Steam store search** (`store.steampowered.com/api/storesearch`). A result counts only if its name equals the
+   game's title once ™/®, accents and punctuation are ignored, or, failing that, if exactly one result differs only by
+   words like *PC Edition*. Steam's search returns nothing for some long edition titles, so the title cut at a spaced
+   dash is tried next (*Dragon Age™: Inquisition - Game of the Year Edition* → *Dragon Age Inquisition*). No match
+   means no Steam art: it never guesses. A few known cases are built in (*Disco Elysium* → *The Final Cut*,
+   *Tomb Raider* 2013).
+2. **Steam's image list** (`api.steampowered.com/IStoreBrowseService/GetItems`) gives the file names; images come from
+   `shared.steamstatic.com`: cover `library_600x900_2x` (600×900), wide `header_2x`/`header`, hero
+   `library_hero_2x` (3840×1240), and `logo.png`. If a download fails, Steam's own cached copy in
+   `appcache/librarycache/<appid>/` is used.
+3. **GeForce NOW art** fills every slot still empty: images carved from gfn-electron's HTTP cache (`Cache/Cache_Data`),
+   else NVIDIA's CDN. Blizzard games that aren't sold on Steam get only this.
+
+Existing images are never overwritten, except with `--refresh-art`, which moves them to
+`userdata/<id>/config/gfnsync-art-backup-<time>/` first (copy them back into `grid/` to undo).
+Only game titles and appids are sent to Steam.
+
+**Fix a match:** create `~/.config/gfn-sync/steam_appids.json` mapping a game's cmsId (shown in `--dry-run`) to a Steam
+appid, or to `0` for no Steam art, then sync again with `--refresh-art`:
+
+```json
+{ "100480411": 632470, "17940911": 0 }
+```
 
 ### Steam Integration
 
@@ -197,7 +222,7 @@ gfn-sync/
 ├── gfn_config.py            # Backend config: Flatpak IDs, data folder names, paths
 ├── gfn_common.py            # Shared backend: extraction, cache parser, VDF, GUI, Steam checks
 ├── gfn_collections.py       # The "GeForce NOW" Steam collection
-├── gfn_steam_art.py         # Steam app matching and artwork lookup (v2.2, in progress)
+├── gfn_steam_art.py         # Steam app matching and Steam artwork
 ├── gfn_sync_library.py      # Main sync wizard (--dry-run, --all)
 ├── gfn_cleanup.py           # Shortcut removal tool
 ├── gfn_steam_input_fix.py   # Controller passthrough fix
@@ -235,7 +260,7 @@ gfn-sync/
 | *Synced the wrong games* | `python3 gfn_sync_library.py --undo` (see *Undoing a sync*), or `gfn_cleanup.py` to remove a few |
 | *A game opens the GFN home page instead of the game* | The cmsId may have changed; re-sync to refresh the launch options |
 | *Launch wrappers (`... %command%`)* | Plugins such as Pocknix Control prefix shortcuts with `pocknix-game-launch %command%`; you can add `gamemoderun %command%` yourself. Re-syncing keeps any prefix ending in `%command%` and only updates what follows it |
-| *Missing game artwork* | Artwork comes from the cache or NVIDIA's CDN. You can add images manually in `~/.steam/steam/userdata/<id>/config/grid/` |
+| *Missing or wrong game artwork* | The terminal lists each game's Steam match. Pin or skip a game in `~/.config/gfn-sync/steam_appids.json` (see *Artwork*), then sync with `--refresh-art`. Games synced before Steam artwork existed keep their old images until you run `--refresh-art`. You can also add images yourself in `userdata/<id>/config/grid/` |
 | *Controller not working in GFN* | Run `gfn_steam_input_fix.py`, then configure the controller mapping in Steam's controller settings for the game |
 | *"Permission denied"* | Run `chmod +x ~/gfn-sync/*.py ~/gfn-sync/gfn-sync.sh` |
 | *kdialog not available* | Normal on non-KDE systems. The terminal fallback works identically |
@@ -262,7 +287,7 @@ Run `--dry-run` first to see exactly what will change.
 | **v1.1** | ✅ Done (upstream) | Native artworks (zero API key), double-click installer |
 | **v2.0** (this fork) | 🚧 Device testing | gfn-electron as the only backend, `--direct-start` launch, dry run, undo, English UI |
 | **v2.1** (this fork) | ✅ Works on device | "GeForce NOW" Steam collection (usable in TabMaster with a Collection filter) |
-| **v2.2** (this fork) | 🔍 Recon | Official Steam artwork for games sold on Steam |
+| **v2.2** (this fork) | 🚧 Device testing | Official Steam artwork for games sold on Steam |
 
 ---
 
@@ -355,7 +380,8 @@ de gfn-electron (seulement les jeux que tu possèdes). Les tests automatiques pa
 Ouvre gfn-electron, parcours ta Bibliothèque, ferme-le, ferme Steam, puis lance « GFN Sync » depuis le menu KDE.
 `python3 gfn_sync_library.py --dry-run` affiche les changements sans rien écrire ; sans `--dry-run`, le script les affiche et demande confirmation avant d'écrire.
 `python3 gfn_sync_library.py --undo` remet `shortcuts.vdf` comme avant la dernière synchronisation ou le dernier nettoyage.
-Les jeux synchronisés sont rangés dans une collection Steam « GeForce NOW » (`--no-collection` pour ne pas y toucher). L'interface de l'application est en anglais.
+Les jeux synchronisés sont rangés dans une collection Steam « GeForce NOW » (`--no-collection` pour ne pas y toucher).
+Les jeux vendus sur Steam reçoivent les visuels officiels de Steam (`--refresh-art` remplace les anciens, `--no-steam-art` garde ceux de GeForce NOW). L'interface de l'application est en anglais.
 
 ---
 

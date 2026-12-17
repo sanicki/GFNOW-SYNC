@@ -536,3 +536,28 @@ def test_sync_still_works_without_cloudstorage(fake_env, quiet_gui, monkeypatch,
     assert S.main(["--all"]) == 0
     assert len(_gfn_appids(fake_env)) == 3
     assert "Steam collection not written" in capsys.readouterr().out
+
+
+# ── Steam artwork in the sync ──────────
+def test_refresh_art_replaces_gfn_art_with_steam_art(fake_env, quiet_gui, monkeypatch):
+    import gfn_steam_art as A
+    from test_steam_art import art_get, jpeg
+    monkeypatch.setattr(S, "is_steam_running", lambda: False)
+    monkeypatch.setattr(S, "gui_yesno", YES_APPLY)
+    nvidia = b"\xff\xd8\xff" + b"N" * 200
+    monkeypatch.setattr(C, "_download_image", lambda url: nvidia)
+    assert S.main(["--all", "--no-steam-art"]) == 0
+    grid = fake_env.parent / "grid"
+    before = sorted(os.listdir(grid))
+    assert before and all((grid / f).read_bytes() == nvidia for f in before)
+
+    cover = jpeg(600, 900) + b"\0" * 100
+    monkeypatch.setattr(A, "http_get", art_get(55, {"library_600x900_2x.jpg": cover}))
+    assert S.main(["--all"]) == 0                       # without --refresh-art nothing is replaced
+    assert all((grid / f).read_bytes() == nvidia for f in os.listdir(grid))
+    assert S.main(["--all", "--refresh-art"]) == 0
+    covers = [f for f in os.listdir(grid) if f.endswith("p.jpg")]
+    assert len(covers) == 3 and all((grid / f).read_bytes() == cover for f in covers)
+    backups = [d for d in os.listdir(fake_env.parent) if d.startswith("gfnsync-art-backup-")]
+    assert len(backups) == 1
+    assert sorted(os.listdir(fake_env.parent / backups[0])) == sorted(covers)

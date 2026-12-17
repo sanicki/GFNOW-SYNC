@@ -24,9 +24,11 @@ import argparse
 import copy
 import os
 import sys
+import time
 
 import gfn_config
 from gfn_collections import update_collection
+import gfn_steam_art
 from gfn_common import (
     extract_games,
     find_active_steam_user,
@@ -343,6 +345,11 @@ def main(argv=None):
                         help="restore shortcuts.vdf from the latest sync/cleanup backup "
                              "(or the given backup file) and remove artwork the undo drops; "
                              "with --dry-run, only show what would change")
+    parser.add_argument("--no-steam-art", action="store_true",
+                        help="use only GeForce NOW's own artwork, never Steam's")
+    parser.add_argument("--refresh-art", action="store_true",
+                        help="replace existing artwork of the selected games with Steam's "
+                             "official artwork (old files are moved to a backup folder)")
     parser.add_argument("--no-collection", action="store_true",
                         help=f'do not add synced games to the Steam collection '
                              f'"{gfn_config.COLLECTION_NAME}"')
@@ -427,12 +434,15 @@ def main(argv=None):
         print(f"[DRY RUN] {shortcuts_file} was not modified.")
         return 0
     pending = sum(1 for c in changes if c[0] != "KEEP")
-    if pending == 0 and col_change is None:
+    if pending == 0 and col_change is None and not args.refresh_art:
         gui_info("Nothing to change", "All selected games are already synced.")
         print("[✓] Nothing to change; shortcuts.vdf was not modified.")
         return 0
     col_line = (f"Add {len(col_change['added'])} game(s) to the Steam collection "
                 f"\"{col_change['name']}\".\n" if col_change else "")
+    if args.refresh_art:
+        col_line += (f"Replace the artwork of {len(created)} game(s) with Steam's where found\n"
+                     "(old images are moved to a backup folder).\n")
     if not gui_yesno("Apply these changes?",
                      f"Write {pending} shortcut change(s) to Steam?\n{col_line}"
                      "(The full list is in the terminal.)\n\n"
@@ -460,7 +470,17 @@ def main(argv=None):
         print(f"[✓] {col_msg}")
 
     # ── Step 7: artwork ──
-    print("\n[*] Fetching native GFN artwork...")
+    grid_dir = get_grid_dir(user_dir)
+    if not args.no_steam_art:
+        print("\n[*] Looking up Steam's official artwork...")
+        entries = [(title, cms, appid_map[cms]) for title, _idx, cms in created]
+        steam_count, matches, art_backup = gfn_steam_art.fetch_steam_artworks(
+            grid_dir, entries, replace=args.refresh_art, sleep=time.sleep)
+        found = sum(1 for a, _h in matches.values() if a)
+        print(f"[✓] {steam_count} Steam image(s) written; {found}/{len(entries)} game(s) found on Steam.")
+        if art_backup:
+            print(f"    Replaced images were moved to: {art_backup}")
+    print("\n[*] Filling remaining artwork from GeForce NOW...")
     image_count, _missing = fetch_native_artworks(user_dir, created, appid_map, all_games, userdata)
     print(f"[✓] {image_count} images in place.")
     patched = patch_icons(new_vdf, created, get_grid_dir(user_dir), appid_map)

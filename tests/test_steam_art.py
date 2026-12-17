@@ -157,3 +157,96 @@ def test_recon_report(tmp_path, monkeypatch):
     assert "slot p: 200" in rep and "600x900" in rep
     assert "app 2344520: 2344520/library_600x900.jpg" in rep
     assert not any("Pinned" in c for c in get.calls)     # overridden games are not searched
+
+
+# ── base-title retry, resolution order, writer ──────────────
+def search_router(results):
+    """Store search answering by exact term; everything else 404."""
+    def get(url, **kw):
+        if url.startswith(A.STORE_SEARCH_URL):
+            term = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["term"][0]
+            items = results.get(term, [])
+            return 200, json.dumps({"total": len(items), "items": items}).encode()
+        return 404, b""
+    return get
+
+
+def test_base_title_retry_cases_from_the_device_report():
+    get = search_router({
+        "Dragon Age: Inquisition": [app(1222690, "Dragon Age™ Inquisition")],
+        "Pathfinder: Kingmaker": [app(640820, "Pathfinder: Kingmaker - Enhanced Plus Edition"),
+                                  app(1, "Pathfinder: Kingmaker - Arcane Unleashed")],
+        "The Witcher 3: Wild Hunt": [app(292030, "The Witcher® 3: Wild Hunt"),
+                                     app(499450, "The Witcher 3: Wild Hunt - Hearts of Stone")],
+        "Life is Strange Remastered": [app(1265920, "Life is Strange Remastered"), app(319630, "Life is Strange")],
+    })
+    assert A.find_app("Dragon Age™: Inquisition - Game of the Year Edition", get=get)[:2] == (1222690, "base title")
+    assert A.find_app("Pathfinder: Kingmaker® - Enhanced Plus Edition", get=get)[:2] == (640820, "base title")
+    assert A.find_app("The Witcher® 3: Wild Hunt — Remastered", get=get)[:2] == (292030, "base title")
+    assert A.find_app("Diablo II: Resurrected – Infernal Edition", get=get)[:2] == (None, "no search results")
+    assert A.find_app("Life is Strange Remastered", get=get)[:2] == (1265920, "exact")
+    # the retry never accepts a loose match: a DLC can't stand in for the game
+    get = search_router({"Game": [app(9, "Game Steam Edition")]})
+    assert A.find_app("Game - Gold Edition", get=get)[:2] == (None, "no matching name")
+
+
+def test_resolution_order(tmp_path):
+    get = search_router({"Found": [app(7, "Found")]})
+    entries = [("Found", "1"), ("Pinned", "2"), ("Skipped", "3"), ("Disco Elysium", "100480411"), ("Nope", "4")]
+    logs = []
+    out = A.resolve_steam_apps(entries, get=get, overrides={"2": 42, "3": 0}, log=logs.append)
+    assert out == {"1": (7, "exact"), "2": (42, "your override"), "3": (None, "skipped by you"),
+                   "100480411": (632470, "built-in"), "4": (None, "no search results")}
+    assert any("Steam app 632470" in l for l in logs)
+
+
+def art_get(appid, files):
+    """Fake Steam: search finds 'Game' -> appid; GetItems lists assets; files maps name -> bytes."""
+    assets = {"asset_url_format": f"steam/apps/{appid}/h/${{FILENAME}}?t=1",
+              "library_capsule_2x": "library_600x900_2x.jpg", "header": "header.jpg",
+              "library_hero_2x": "library_hero_2x.jpg"}
+
+    def get(url, **kw):
+        if url.startswith(A.STORE_SEARCH_URL):     # every title is found, as app `appid`
+            term = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["term"][0]
+            return 200, json.dumps({"items": [app(appid, term)]}).encode()
+        if url.startswith(A.GET_ITEMS_URL):
+            return 200, json.dumps({"response": {"store_items": [
+                {"appid": appid, "name": "Game", "assets": assets}]}}).encode()
+        name = urllib.parse.urlparse(url).path.rsplit("/", 1)[-1]
+        return (200, files[name]) if name in files else (404, b"")
+    return get
+
+
+def test_fetch_writes_slots_and_falls_back_to_librarycache(tmp_path):
+    grid = tmp_path / "grid"
+    grid.mkdir()
+    cache = tmp_path / "steam/appcache/librarycache/55/abc"
+    cache.mkdir(parents=True)
+    (cache / "logo.png").write_bytes(png(640, 360) + b"\0" * 100)
+    files = {"library_600x900_2x.jpg": jpeg(600, 900) + b"\0" * 100,
+             "header.jpg": jpeg(460, 215) + b"\0" * 100,
+             "library_hero_2x.jpg": jpeg(3840, 1240) + b"\0" * 100}
+    n, matches, backup = A.fetch_steam_artworks(
+        str(grid), [("Game", "1", 4000000001), ("Other", "2", 4000000002)], get=art_get(55, files),
+        roots=[str(tmp_path / "steam")], overrides={"2": 0}, log=lambda m: None)
+    assert n == 4 and backup is None and matches["1"] == (55, "exact")
+    assert sorted(os.listdir(grid)) == ["4000000001.jpg", "4000000001_hero.jpg",
+                                        "4000000001_logo.png", "4000000001p.jpg"]
+    assert (grid / "4000000001p.jpg").read_bytes() == files["library_600x900_2x.jpg"]
+
+
+def test_fetch_keeps_existing_art_unless_replace(tmp_path):
+    grid = tmp_path / "grid"
+    grid.mkdir()
+    (grid / "4000000001p.png").write_bytes(b"nvidia cover")
+    files = {"library_600x900_2x.jpg": jpeg(600, 900) + b"\0" * 100}
+    get = art_get(55, files)
+    n, _m, backup = A.fetch_steam_artworks(str(grid), [("Game", "1", 4000000001)], get=get,
+                                           roots=[], overrides={}, log=lambda m: None)
+    assert n == 0 and backup is None and os.listdir(grid) == ["4000000001p.png"]
+    n, _m, backup = A.fetch_steam_artworks(str(grid), [("Game", "1", 4000000001)], get=get, replace=True,
+                                           roots=[], overrides={}, backup_root=str(tmp_path), log=lambda m: None)
+    assert n == 1 and os.listdir(grid) == ["4000000001p.jpg"]
+    assert os.listdir(backup) == ["4000000001p.png"]
+    assert open(os.path.join(backup, "4000000001p.png"), "rb").read() == b"nvidia cover"
