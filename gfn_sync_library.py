@@ -64,12 +64,52 @@ EXE = f'"{gfn_config.FLATPAK_BIN}"'
 START_DIR = f'"{os.path.dirname(gfn_config.FLATPAK_BIN)}"'
 
 
-def group_games_by_store(games):
-    """Group games by store. Returns { store: [(cms_id, title), ...] }."""
+def group_games_by_store(games, synced=()):
+    """Group games by store. Returns { store: [(cms_id, label), ...] }.
+
+    A game owned on several stores appears once per store; its label names the
+    other stores, and says so when ticking it would switch a synced shortcut."""
+    synced = set(synced)
     by_store = {}
     for cms_id, info in games.items():
-        by_store.setdefault(info["store"], []).append((cms_id, info["title"]))
+        label = info["title"]
+        others = [(c, st) for c, st in info.get("stores", []) if c != cms_id]
+        if others:
+            names = ", ".join(st for _c, st in others)
+            switch = cms_id not in synced and any(c in synced for c, _st in others)
+            label += f"  (also owned on {names}{'; ticking switches the shortcut to ' + info['store'] if switch else ''})"
+        by_store.setdefault(info["store"], []).append((cms_id, label))
     return by_store
+
+
+def default_versions(games, synced=()):
+    """One store version per game, for --all and --dry-run: the version a game
+    is already synced as, else the one GeForce NOW has selected."""
+    synced = set(synced)
+    chosen = {}
+    for cms_id, info in games.items():          # 1. the version already synced
+        if cms_id in synced:
+            chosen.setdefault(info.get("game", cms_id), cms_id)
+    for cms_id, info in games.items():          # 2. else GFN's selected version
+        if info.get("primary", True):
+            chosen.setdefault(info.get("game", cms_id), cms_id)
+    return sorted(chosen.values(), key=lambda c: games[c]["title"].lower())
+
+
+def one_version_per_game(selected, games):
+    """Keep one ticked store version per game: GeForce NOW's selected one if it
+    was ticked, else the first. Returns (kept, notes)."""
+    by_game = {}
+    for cms_id in selected:
+        by_game.setdefault(games.get(cms_id, {}).get("game", cms_id), []).append(cms_id)
+    kept, notes = [], []
+    for game, ids in by_game.items():
+        pick = next((c for c in ids if games.get(c, {}).get("primary")), ids[0])
+        kept.append(pick)
+        if len(ids) > 1:
+            notes.append(f"{games[pick]['title']}: several store versions ticked; "
+                         f"using {games[pick]['store']}")
+    return kept, notes
 
 
 def desired_fields(cms_id, info, app_id):
@@ -113,6 +153,17 @@ def plan_sync(vdf, selected_ids, games, app_id):
         cms_id = gfn_game_cms_id(shortcut)
         if cms_id and cms_id not in existing:
             existing[cms_id] = idx
+    # A shortcut made for one store version of a game is the shortcut for the
+    # game: choosing another version updates its launch options in place.
+    game_of = {}
+    for cms_id, info in games.items():
+        for other, _store in info.get("stores", []):
+            game_of[other] = info.get("game")
+    existing_game = {}
+    for cms_id, idx in existing.items():
+        if game_of.get(cms_id) is not None:
+            existing_game.setdefault(game_of[cms_id], idx)
+    done_games = set()
 
     indices = [int(k) for k in shortcuts if str(k).isdigit()]
     next_idx = max(indices) + 1 if indices else 0
@@ -122,9 +173,14 @@ def plan_sync(vdf, selected_ids, games, app_id):
         info = games.get(cms_id)
         if not info or not gfn_config.is_valid_cms_id(cms_id):
             continue
+        game = info.get("game")
+        if game is not None:
+            if game in done_games:
+                continue
+            done_games.add(game)
         fields = desired_fields(cms_id, info, app_id)
-        if cms_id in existing:
-            idx = existing[cms_id]
+        idx = existing.get(cms_id, existing_game.get(game) if game is not None else None)
+        if idx is not None:
             shortcut = shortcuts[idx]
             details = []
             fields["LaunchOptions"] = merge_launch_options(
@@ -384,14 +440,17 @@ def main(argv=None):
 
     # ── Step 1: extract the games ──
     print("[*] Reading the GeForce NOW library cache...")
-    all_games = extract_games(userdata)
+    all_games = extract_games(userdata, all_versions=True)
     if not all_games:
         gui_error("No games found",
                   "No owned games were found in the gfn-electron cache.\n"
                   "Open gfn-electron, sign in, browse your Library,\n"
                   "then close it and run this script again.")
         return 1
-    print(f"[✓] Found {len(all_games)} owned games.\n")
+    n_games = len({i.get("game", c) for c, i in all_games.items()})
+    extra = len(all_games) - n_games
+    print(f"[✓] Found {n_games} owned games"
+          + (f" ({extra} also owned on another store)" if extra else "") + ".\n")
 
     # ── Step 2: detect the active Steam profile ──
     user_dir, steam3_id = resolve_profile(args)
@@ -408,9 +467,9 @@ def main(argv=None):
 
     # ── Steps 3-4: pick stores and games ──
     if args.dry_run or args.all:
-        selected_cms_ids = sorted(all_games, key=lambda c: all_games[c]["title"].lower())
+        selected_cms_ids = default_versions(all_games, already_synced)
     else:
-        by_store = group_games_by_store(all_games)
+        by_store = group_games_by_store(all_games, already_synced)
         selected_stores = gui_checklist_stores({s: len(g) for s, g in by_store.items()})
         if not selected_stores:
             gui_info("Cancelled", "No store selected. Operation cancelled.")
@@ -420,6 +479,9 @@ def main(argv=None):
         if not selected_cms_ids:
             gui_info("Cancelled", "No game selected. Operation cancelled.")
             return 0
+        selected_cms_ids, notes = one_version_per_game(selected_cms_ids, all_games)
+        for note in notes:
+            print(f"[!] {note}")
     print(f"[✓] {len(selected_cms_ids)} game(s) selected for sync.\n")
 
     # ── Step 5: plan and show the diff ──

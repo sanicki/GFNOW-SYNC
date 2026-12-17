@@ -148,8 +148,14 @@ gfn-electron hosts NVIDIA's GeForce NOW web app. The app's service worker caches
 ```
 
 GFN Sync reads those cache entries (Chromium Simple Cache format) and parses the JSON. Each game has a list of
-`variants`, one per store; a variant's `id` is its **cmsId**, and the variant you own and launch has
-`gfn.library.selected == true`. When a game appears in several cached responses, the newest one wins.
+`variants`, one per store; a variant's `id` is its **cmsId**. A game is yours when one variant has
+`gfn.library.selected == true`: the store version GeForce NOW uses by default. If you own the game on other stores too
+(their library status is `PLATFORM_SYNC` or `MANUAL` rather than `NOT_OWNED`), those versions are offered as well.
+In the picker the game appears under each of those stores, labelled *(also owned on …)*. A game gets one shortcut, for
+the version you tick. Ticking another store version of a game you already synced switches that shortcut to it (same
+appid, so artwork and collection stay), which matters when your saves live on one store. `--all` keeps the version a
+game is already synced as, otherwise GeForce NOW's default. When a game appears in several cached responses, the newest
+one wins.
 
 ### Direct Launch
 
@@ -260,6 +266,7 @@ gfn-sync/
 | *Shortcuts don't appear in Steam* | Restart Steam. Compare with the backup: `python3 tools/shortcuts_diff.py shortcuts.vdf.gfnsync-sync-<date>-<time>.bak shortcuts.vdf` |
 | *No "GeForce NOW" collection in Steam* | Was Steam closed during the sync? Did it say `Steam collection not written`? If Steam has never created its collections file, start Steam once and sync again. In TabMaster, use a **Collection** filter; its *Tags* filter matches Steam store tags, which non-Steam shortcuts never have |
 | *A game I have on GeForce NOW is missing from the list* | GFN Sync lists only games gfn-electron has cached as yours (a store version with `selected: true`). Open gfn-electron, scroll through your whole **Library**, close it and try again. If it's still missing, run `python3 tools/gfn_library_check.py <part of the title>`: it shows how the game is marked in the cache, without changing anything |
+| *A game launches the wrong store version (e.g. Epic, but your save is on Steam)* | Run the sync, open that store (e.g. **Steam**) in the store step and tick the game there: it is labelled *(also owned on …; ticking switches the shortcut to …)*. The existing shortcut is updated to launch that version |
 | *Synced the wrong games* | `python3 gfn_sync_library.py --undo` (see *Undoing a sync*), or `gfn_cleanup.py` to remove a few |
 | *A game opens the GFN home page instead of the game* | The cmsId may have changed; re-sync to refresh the launch options |
 | *Launch wrappers (`... %command%`)* | Plugins such as Pocknix Control prefix shortcuts with `pocknix-game-launch %command%`; you can add `gamemoderun %command%` yourself. Re-syncing keeps any prefix ending in `%command%` and only updates what follows it |

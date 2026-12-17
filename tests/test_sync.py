@@ -574,3 +574,73 @@ def test_never_offers_to_start_steam(fake_env, quiet_gui, monkeypatch):
     gfn_cleanup.main()
     assert asked and not any("Steam" in t for t in asked)
     assert not hasattr(C, "start_steam")
+
+
+# ── a game owned on several stores (Hogwarts Legacy, from a device report) ──────────
+EPIC_HL, STEAM_HL, XBOX_HL = "102217611", "100283511", "106612651"
+
+
+def hogwarts(steam_status="PLATFORM_SYNC"):
+    def v(cms, store, status, sel):
+        return {"id": cms, "appStore": store, "gfn": {"library": {
+            "status": status, "selected": sel, "playStatus": "PLAYABLE", "subscription": "NONE"}}}
+    return {"id": "hl-uuid", "title": "Hogwarts Legacy", "images": {},
+            "variants": [v(EPIC_HL, "EPIC", "MANUAL", True), v(STEAM_HL, "STEAM", steam_status, False),
+                         v(XBOX_HL, "XBOX", "NOT_OWNED", False)]}
+
+
+@pytest.fixture()
+def multi_store(tmp_path):
+    ud = str(tmp_path / "ud")
+    B.write_cachestorage(ud, [("e1", "https://apps.gxn.nvidia.com/graphql?a",
+                               B.json_bytes(B.graphql_response(B.recon_games() + [hogwarts()])), 1000)])
+    return ud
+
+
+def test_other_owned_store_versions_are_offered(multi_store):
+    assert EPIC_HL in C.extract_games(multi_store) and STEAM_HL not in C.extract_games(multi_store)
+    games = C.extract_games(multi_store, all_versions=True)
+    assert games[EPIC_HL]["primary"] and not games[STEAM_HL]["primary"]
+    assert games[STEAM_HL]["store"] == "Steam" and XBOX_HL not in games
+    assert games[STEAM_HL]["stores"] == [(EPIC_HL, "Epic Games"), (STEAM_HL, "Steam")]
+    labels = dict(S.group_games_by_store(games)["Steam"])
+    assert labels[STEAM_HL] == "Hogwarts Legacy  (also owned on Epic Games)"
+    labels = dict(S.group_games_by_store(games, synced={EPIC_HL})["Steam"])
+    assert labels[STEAM_HL].endswith("ticking switches the shortcut to Steam)")
+
+
+def test_newest_reply_decides_other_versions(tmp_path):
+    ud = str(tmp_path / "ud")
+    B.write_cachestorage(ud, [
+        ("e1", "https://x/graphql?a", B.json_bytes(B.graphql_response([hogwarts()])), 1000),
+        ("e2", "https://x/graphql?b", B.json_bytes(B.graphql_response([hogwarts("NOT_OWNED")])), 2000)])
+    assert sorted(C.extract_games(ud, all_versions=True)) == [EPIC_HL]
+
+
+def test_switching_store_updates_the_same_shortcut(multi_store):
+    games = C.extract_games(multi_store, all_versions=True)
+    first, _c, _cr, ids1 = S.plan_sync({"shortcuts": {}}, [EPIC_HL], games, APP_ID)
+    second, changes, created, ids2 = S.plan_sync(first, [STEAM_HL], games, APP_ID)
+    assert len(second["shortcuts"]) == 1 and created[0][1] == "0"
+    assert changes[0][0] == "UPDATE" and any(f"--direct-start {STEAM_HL}" in d for d in changes[0][3])
+    assert second["shortcuts"]["0"]["LaunchOptions"] == f"run {APP_ID} --direct-start {STEAM_HL}"
+    assert ids2[STEAM_HL] == ids1[EPIC_HL]                     # same appid: art and collection stay
+    # ticking both versions in one plan still gives one shortcut
+    both, _c, _cr, _i = S.plan_sync({"shortcuts": {}}, [EPIC_HL, STEAM_HL], games, APP_ID)
+    assert len(both["shortcuts"]) == 1
+
+
+def test_all_keeps_the_version_already_synced(multi_store):
+    games = C.extract_games(multi_store, all_versions=True)
+    assert EPIC_HL in S.default_versions(games) and STEAM_HL not in S.default_versions(games)
+    picked = S.default_versions(games, synced={STEAM_HL})
+    assert STEAM_HL in picked and EPIC_HL not in picked
+    assert len(picked) == len(B.recon_games()) + 1
+
+
+def test_one_version_per_game(multi_store):
+    games = C.extract_games(multi_store, all_versions=True)
+    assert S.one_version_per_game([STEAM_HL], games) == ([STEAM_HL], [])
+    kept, notes = S.one_version_per_game([STEAM_HL, "100358911", EPIC_HL], games)
+    assert kept == [EPIC_HL, "100358911"]
+    assert notes == ["Hogwarts Legacy: several store versions ticked; using Epic Games"]
